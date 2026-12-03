@@ -1,4 +1,9 @@
-import Config from 'react-native-config';
+let Config: {SERVER_URL?: string} | undefined;
+try {
+  Config = require('react-native-config').default;
+} catch {
+  Config = undefined;
+}
 
 // Ưu tiên biến môi trường SERVER_URL từ .env (react-native-config).
 // Dev (adb reverse): http://localhost:5001 | Production: bắt buộc HTTPS.

@@ -1,13 +1,11 @@
 import { create } from 'zustand';
 import api, { refreshAccessToken, setOnLoggedOut } from '../services/api/client';
-import {
-  saveRefreshToken,
-  getRefreshToken,
-  clearTokens,
-  setAccessToken,
-} from '../utils/storage';
+import * as authApi from '../services/api/auth';
+import { disconnectSocket } from '../services/socket';
+import { useChatStore } from './useChatStore';
+import { getRefreshToken, clearTokens } from '../utils/storage';
 
-interface User {
+export interface User {
   _id: string;
   username: string;
   email: string;
@@ -17,20 +15,12 @@ interface User {
   phone?: string;
 }
 
-interface SignUpPayload {
-  username: string;
-  password: string;
-  email: string;
-  firstName: string;
-  lastName: string;
-}
-
 interface AuthState {
   user: User | null;
   loading: boolean; // true lúc mới mở app, đang kiểm tra đăng nhập
   init: () => Promise<void>;
   signIn: (username: string, password: string) => Promise<void>;
-  signUp: (payload: SignUpPayload) => Promise<void>;
+  signUp: (payload: authApi.SignUpPayload) => Promise<void>;
   signOut: () => Promise<void>;
 }
 
@@ -47,6 +37,7 @@ export const useAuthStore = create<AuthState>((set) => ({
         set({ user: data.user });
       }
     } catch {
+      disconnectSocket();
       await clearTokens();
     } finally {
       set({ loading: false });
@@ -54,26 +45,26 @@ export const useAuthStore = create<AuthState>((set) => ({
   },
 
   signIn: async (username, password) => {
-    const { data } = await api.post('/auth/signin', { username, password });
-    setAccessToken(data.accessToken);
-    await saveRefreshToken(data.refreshToken);
+    await authApi.signIn(username, password);
     const me = await api.get('/users/me');
     set({ user: me.data.user });
   },
 
   signUp: async (payload) => {
-    await api.post('/auth/signup', payload); // trả 204
+    await authApi.signUp(payload); // trả 204
   },
 
   signOut: async () => {
-    try {
-      const rt = await getRefreshToken();
-      await api.post('/auth/signout', { refreshToken: rt });
-    } catch {}
-    await clearTokens();
+    disconnectSocket();
+    await authApi.signOut();
+    useChatStore.getState().reset();
     set({ user: null });
   },
 }));
 
 // Khi refresh thất bại, client.ts gọi hàm này để đẩy về màn đăng nhập
-setOnLoggedOut(() => useAuthStore.setState({ user: null }));
+setOnLoggedOut(() => {
+  disconnectSocket();
+  useChatStore.getState().reset();
+  useAuthStore.setState({ user: null });
+});

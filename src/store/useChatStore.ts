@@ -5,6 +5,11 @@ import { useAuthStore } from './useAuthStore';
 import { formatConversationTime } from '../utils/formatDate';
 import { resolveMediaUrl } from '../utils/url';
 import {
+  cancelPendingChatCache,
+  getCachedChatData,
+  schedulePersistChatCache,
+} from '../utils/cache';
+import {
   Conversation,
   Friend,
   FriendRequest,
@@ -95,6 +100,9 @@ interface ChatStoreState {
   timelinePosts: TimelinePost[];
   sentFriendPhones: string[];
   activeConversationId: string | null;
+  hydratedUserId: string | null;
+  syncStatus: 'idle' | 'syncing' | 'offline';
+  lastSyncedAt: number | null;
   loadingConversations: boolean;
   loadingFriends: boolean;
   loadingMessages: Record<string, boolean>;
@@ -102,8 +110,12 @@ interface ChatStoreState {
   hasMoreMessages: Record<string, boolean>;
   nextCursorByConversation: Record<string, string | undefined>;
 
+  // Cache & đồng bộ
+  hydrateFromCache: (userId: string) => void;
+  syncAll: () => Promise<boolean>;
+
   // Data fetching
-  fetchConversations: () => Promise<void>;
+  fetchConversations: () => Promise<boolean>;
   fetchFriends: () => Promise<void>;
   fetchFriendRequests: () => Promise<void>;
   fetchMessages: (convId: string) => Promise<void>;
@@ -248,6 +260,8 @@ const mapBackendRequest = (r: any): FriendRequest => {
   };
 };
 
+let syncAllPromise: Promise<boolean> | null = null;
+
 export const useChatStore = create<ChatStoreState>((set, get) => ({
   conversations: [],
   messagesByConversation: {},
@@ -257,6 +271,9 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
   timelinePosts: createInitialTimelinePosts(),
   sentFriendPhones: [],
   activeConversationId: null,
+  hydratedUserId: null,
+  syncStatus: 'idle',
+  lastSyncedAt: null,
   loadingConversations: false,
   loadingFriends: false,
   loadingMessages: {},
@@ -266,7 +283,82 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
 
   setActiveConversationId: (id) => set({ activeConversationId: id }),
 
+  hydrateFromCache: (userId: string) => {
+    if (!userId || get().hydratedUserId === userId) {
+      return;
+    }
+    const cached = getCachedChatData(userId);
+    if (cached) {
+      set({
+        hydratedUserId: userId,
+        conversations: cached.conversations,
+        messagesByConversation: cached.messagesByConversation,
+        friends: cached.friends,
+        friendRequests: cached.friendRequests,
+        hasMoreMessages: cached.hasMoreMessages,
+        nextCursorByConversation: cached.nextCursorByConversation,
+        lastSyncedAt: cached.updatedAt || null,
+      });
+    } else {
+      set({ hydratedUserId: userId });
+    }
+  },
+
+  syncAll: async () => {
+    if (syncAllPromise) {
+      return syncAllPromise;
+    }
+
+    syncAllPromise = (async () => {
+      const authState = useAuthStore.getState();
+      if (!authState.user) {
+        return false;
+      }
+
+      set({ syncStatus: 'syncing' });
+
+      if (!authState.isSessionReady) {
+        const sessionOk = await authState.syncSession();
+        if (!sessionOk) {
+          set({ syncStatus: 'offline' });
+          return false;
+        }
+      }
+
+      const activeId = get().activeConversationId;
+      const [convOk] = await Promise.all([
+        get().fetchConversations(),
+        get().fetchFriends(),
+        get().fetchFriendRequests(),
+        activeId ? get().fetchMessages(activeId) : Promise.resolve(),
+      ]);
+
+      if (convOk) {
+        set({ syncStatus: 'idle', lastSyncedAt: Date.now() });
+        useAuthStore.setState({ isOffline: false });
+        return true;
+      }
+
+      set({ syncStatus: 'offline' });
+      useAuthStore.setState({ isOffline: true });
+      return false;
+    })().finally(() => {
+      syncAllPromise = null;
+    });
+
+    return syncAllPromise;
+  },
+
   fetchConversations: async () => {
+    const authState = useAuthStore.getState();
+    if (!authState.isSessionReady) {
+      const sessionOk = await authState.syncSession();
+      if (!sessionOk) {
+        set({ syncStatus: 'offline' });
+        return false;
+      }
+    }
+
     try {
       set({ loadingConversations: true });
       const { data } = await convApi.getConversations();
@@ -287,13 +379,22 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
                 c.lastMessageText === 'Bắt đầu cuộc trò chuyện' ||
                 c.lastMessageText === ''),
           );
-          return { conversations: [...serverConvs, ...pendingConvs] };
+          return {
+            conversations: [...serverConvs, ...pendingConvs],
+            syncStatus: 'idle',
+            lastSyncedAt: Date.now(),
+          };
         });
+        useAuthStore.setState({ isOffline: false });
       }
+      return true;
     } catch (err) {
       if (__DEV__) {
         console.warn('Lỗi fetchConversations:', err);
       }
+      set({ syncStatus: 'offline' });
+      useAuthStore.setState({ isOffline: true });
+      return false;
     } finally {
       set({ loadingConversations: false });
     }
@@ -374,14 +475,17 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
           (rawMsgs[0]?._id ? String(rawMsgs[0]._id) : undefined);
 
         set((s) => {
-          // Giữ lại các tin nhắn tạm đang gửi lỗi (failed) để người dùng có thể bấm thử lại
-          const failedLocal = (s.messagesByConversation[convId] ?? []).filter(
-            (m) => m.status === 'failed',
+          // Giữ lại các tin nhắn tạm đang gửi (sending) hoặc lỗi (failed) chưa có trên server
+          const serverIdSet = new Set(uniqueMessages.map((m) => m.id));
+          const pendingLocal = (s.messagesByConversation[convId] ?? []).filter(
+            (m) =>
+              (m.status === 'failed' || m.status === 'sending') &&
+              !serverIdSet.has(m.id),
           );
           return {
             messagesByConversation: {
               ...s.messagesByConversation,
-              [convId]: [...uniqueMessages, ...failedLocal],
+              [convId]: [...uniqueMessages, ...pendingLocal],
             },
             hasMoreMessages: {
               ...s.hasMoreMessages,
@@ -984,7 +1088,8 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
       ],
     })),
 
-  reset: () =>
+  reset: () => {
+    cancelPendingChatCache();
     set({
       conversations: [],
       messagesByConversation: {},
@@ -993,11 +1098,43 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
       timelinePosts: createInitialTimelinePosts(),
       sentFriendPhones: [],
       activeConversationId: null,
+      hydratedUserId: null,
+      syncStatus: 'idle',
+      lastSyncedAt: null,
       loadingConversations: false,
       loadingFriends: false,
       loadingMessages: {},
       loadingMoreMessages: {},
       hasMoreMessages: {},
       nextCursorByConversation: {},
-    }),
+    });
+  },
 }));
+
+// Tự động lưu dữ liệu chat vào MMKV (debounced) mỗi khi dữ liệu thay đổi
+useChatStore.subscribe((state, prevState) => {
+  if (!state.hydratedUserId || state.hydratedUserId !== prevState.hydratedUserId) {
+    return;
+  }
+
+  const changed =
+    state.conversations !== prevState.conversations ||
+    state.messagesByConversation !== prevState.messagesByConversation ||
+    state.friends !== prevState.friends ||
+    state.friendRequests !== prevState.friendRequests ||
+    state.hasMoreMessages !== prevState.hasMoreMessages ||
+    state.nextCursorByConversation !== prevState.nextCursorByConversation;
+
+  if (!changed) {
+    return;
+  }
+
+  schedulePersistChatCache(state.hydratedUserId, {
+    conversations: state.conversations,
+    messagesByConversation: state.messagesByConversation,
+    friends: state.friends,
+    friendRequests: state.friendRequests,
+    hasMoreMessages: state.hasMoreMessages,
+    nextCursorByConversation: state.nextCursorByConversation,
+  });
+});

@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   FlatList,
   Modal,
@@ -16,6 +17,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import ConversationItem from '../../components/chat/ConversationItem';
 import HeaderSearchBar from '../../components/common/HeaderSearchBar';
 import { Theme } from '../../config/theme';
+import { useAuthStore } from '../../store/useAuthStore';
 import { useChatStore } from '../../store/useChatStore';
 import { Conversation, MainStackParamList } from '../../types';
 
@@ -28,18 +30,34 @@ export default function ConversationListScreen() {
   const {
     conversations,
     loadingConversations,
-    fetchConversations,
+    syncStatus,
+    syncAll,
     togglePinConversation,
     toggleMuteConversation,
     toggleReadStatus,
     markAsRead,
     deleteConversation,
   } = useChatStore();
+  const isOffline = useAuthStore((s) => s.isOffline);
+  const isSessionSyncing = useAuthStore((s) => s.isSyncing);
 
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<FilterKey>('all');
   const [showAddMenu, setShowAddMenu] = useState(false);
   const [selectedConv, setSelectedConv] = useState<Conversation | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const showOfflineBanner = isOffline || syncStatus === 'offline';
+  const isRetrying = syncStatus === 'syncing' || isSessionSyncing;
+
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    try {
+      await syncAll();
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   const filteredConversations = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -116,6 +134,23 @@ export default function ConversationListScreen() {
         rightAccessibilityLabel="Tạo nhóm hoặc thêm bạn"
       />
 
+      {showOfflineBanner && (
+        <View style={styles.offlineBanner}>
+          <Text style={styles.offlineText} numberOfLines={1}>
+            Đang ngoại tuyến • Hiển thị tin nhắn đã lưu
+          </Text>
+          <TouchableOpacity
+            style={styles.retryPill}
+            onPress={() => syncAll()}
+            disabled={isRetrying}
+          >
+            <Text style={styles.retryPillText}>
+              {isRetrying ? 'Đang thử...' : 'Thử lại'}
+            </Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
       {/* Filter pills */}
       <View style={styles.filterBar}>
         <TouchableOpacity
@@ -172,8 +207,8 @@ export default function ConversationListScreen() {
         keyExtractor={(item) => item.id}
         refreshControl={
           <RefreshControl
-            refreshing={loadingConversations}
-            onRefresh={fetchConversations}
+            refreshing={refreshing}
+            onRefresh={handleRefresh}
             colors={[Theme.colors.primary]}
           />
         }
@@ -191,13 +226,26 @@ export default function ConversationListScreen() {
           filteredConversations.length === 0 ? styles.emptyContainer : undefined
         }
         ListEmptyComponent={
-          <View style={styles.emptyBox}>
-            <Text style={styles.emptyEmoji}>💬</Text>
-            <Text style={styles.emptyTitle}>Không tìm thấy cuộc trò chuyện</Text>
-            <Text style={styles.emptySubtitle}>
-              Thử từ khóa khác hoặc tạo cuộc trò chuyện mới
-            </Text>
-          </View>
+          (loadingConversations || syncStatus === 'syncing') &&
+          conversations.length === 0 &&
+          !query.trim() ? (
+            <View style={styles.emptyBox}>
+              <ActivityIndicator size="small" color={Theme.colors.primary} />
+              <Text style={styles.emptySubtitle}>
+                Đang tải cuộc trò chuyện...
+              </Text>
+            </View>
+          ) : (
+            <View style={styles.emptyBox}>
+              <Text style={styles.emptyEmoji}>💬</Text>
+              <Text style={styles.emptyTitle}>
+                Không tìm thấy cuộc trò chuyện
+              </Text>
+              <Text style={styles.emptySubtitle}>
+                Thử từ khóa khác hoặc tạo cuộc trò chuyện mới
+              </Text>
+            </View>
+          )
         }
       />
 
@@ -353,6 +401,36 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: Theme.colors.background,
+  },
+  offlineBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#FEF3C7',
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderBottomWidth: 1,
+    borderBottomColor: '#FDE68A',
+    gap: 10,
+  },
+  offlineText: {
+    flex: 1,
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: '#92400E',
+  },
+  retryPill: {
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: Theme.radius.pill,
+    borderWidth: 1,
+    borderColor: '#F59E0B',
+  },
+  retryPillText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#B45309',
   },
   filterBar: {
     flexDirection: 'row',

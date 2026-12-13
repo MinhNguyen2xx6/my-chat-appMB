@@ -21,6 +21,42 @@ export const api = axios.create({
 // --------------------
 // 2. Refresh token logic
 // --------------------
+export const isAuthError = (err: unknown): boolean => {
+  if (axios.isAxiosError(err)) {
+    const status = err.response?.status;
+    return status === 401 || status === 403;
+  }
+  if (err instanceof Error && err.message === 'no refresh token') {
+    return true;
+  }
+  return false;
+};
+
+let refreshPromise: Promise<string> | null = null;
+let logoutTriggered = false;
+let onLoggedOut: () => void = () => {};
+let onTokenRefreshed: () => void = () => {};
+
+export const setOnLoggedOut = (fn: () => void) => {
+  onLoggedOut = fn;
+};
+
+export const setOnTokenRefreshed = (fn: () => void) => {
+  onTokenRefreshed = fn;
+};
+
+const triggerLogoutOnce = async () => {
+  if (logoutTriggered) {
+    return;
+  }
+  logoutTriggered = true;
+  await clearTokens();
+  onLoggedOut();
+  setTimeout(() => {
+    logoutTriggered = false;
+  }, 1000);
+};
+
 export const refreshAccessToken = async (): Promise<string> => {
   const rt = await getRefreshToken();
   if (!rt) {
@@ -43,29 +79,20 @@ export const refreshAccessToken = async (): Promise<string> => {
     await saveRefreshToken(data.refreshToken);
   }
   refreshSocketAuth();
+  onTokenRefreshed();
   return data.accessToken;
 };
 
-// --------------------
-// 3. Request interceptor – đưa token vào mỗi request
-// --------------------
-api.interceptors.request.use((config) => {
-  const token = getAccessToken();
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`;
+// Single-flight: nhiều request gọi đồng thời chỉ phát sinh đúng 1 lần /auth/refresh
+export const ensureAccessToken = async (): Promise<string> => {
+  const existing = getAccessToken();
+  if (existing) {
+    return existing;
   }
-  return config;
-});
-
-// --------------------
-// 4. Response interceptor – tự động refresh khi 401
-// --------------------
-let refreshPromise: Promise<string> | null = null;
-let logoutTriggered = false;
-let onLoggedOut: () => void = () => {};
-
-export const setOnLoggedOut = (fn: () => void) => {
-  onLoggedOut = fn;
+  refreshPromise ??= refreshAccessToken().finally(() => {
+    refreshPromise = null;
+  });
+  return refreshPromise;
 };
 
 const isAuthEndpoint = (url?: string): boolean => {
@@ -75,6 +102,33 @@ const isAuthEndpoint = (url?: string): boolean => {
   return /^\/?auth\//.test(url);
 };
 
+// --------------------
+// 3. Request interceptor – đưa token vào mỗi request
+// --------------------
+api.interceptors.request.use(async (config) => {
+  let token = getAccessToken();
+  if (!token && !isAuthEndpoint(config.url)) {
+    const rt = await getRefreshToken();
+    if (rt) {
+      try {
+        token = await ensureAccessToken();
+      } catch (err) {
+        if (isAuthError(err)) {
+          await triggerLogoutOnce();
+        }
+        return Promise.reject(err);
+      }
+    }
+  }
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
+  }
+  return config;
+});
+
+// --------------------
+// 4. Response interceptor – tự động refresh khi 401
+// --------------------
 api.interceptors.response.use(
   (res) => res,
   async (error) => {
@@ -98,14 +152,10 @@ api.interceptors.response.use(
         logoutTriggered = false;
         original.headers.Authorization = `Bearer ${newToken}`;
         return api(original);
-      } catch {
-        if (!logoutTriggered) {
-          logoutTriggered = true;
-          await clearTokens();
-          onLoggedOut();
-          setTimeout(() => {
-            logoutTriggered = false;
-          }, 1000);
+      } catch (refreshErr) {
+        // Chỉ đăng xuất khi server từ chối token (401/403), KHÔNG đăng xuất khi mất mạng
+        if (isAuthError(refreshErr)) {
+          await triggerLogoutOnce();
         }
       }
     }

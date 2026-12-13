@@ -70,7 +70,10 @@ const getStorage = (): SimpleStorage => {
         instance.clearAll();
       },
     };
-  } catch {
+  } catch (err) {
+    if (__DEV__) {
+      console.warn('[Cache] Không thể khởi tạo MMKV, dùng fallback RAM:', err);
+    }
     mmkvInstance = createFallbackStorage();
   }
   return mmkvInstance;

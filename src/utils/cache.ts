@@ -1,4 +1,4 @@
-import { createMMKV, type MMKV } from 'react-native-mmkv';
+import { MMKV } from 'react-native-mmkv';
 import type { User } from '../store/useAuthStore';
 import type {
   Conversation,
@@ -59,12 +59,12 @@ const getStorage = (): SimpleStorage => {
     return mmkvInstance;
   }
   try {
-    const instance: MMKV = createMMKV({ id: 'mychat-cache' });
+    const instance = new MMKV({ id: 'mychat-cache' });
     mmkvInstance = {
       getString: (key) => instance.getString(key),
       set: (key, value) => instance.set(key, value),
       remove: (key) => {
-        instance.remove(key);
+        instance.delete(key);
       },
       clearAll: () => {
         instance.clearAll();

@@ -7,6 +7,7 @@ import { resolveMediaUrl } from '../utils/url';
 import {
   cancelPendingChatCache,
   getCachedChatData,
+  getCachedUser,
   schedulePersistChatCache,
 } from '../utils/cache';
 import {
@@ -261,25 +262,29 @@ const mapBackendRequest = (r: any): FriendRequest => {
 };
 
 let syncAllPromise: Promise<boolean> | null = null;
+const initialCachedUser = getCachedUser();
+const initialChatCache = initialCachedUser
+  ? getCachedChatData(initialCachedUser._id)
+  : null;
 
 export const useChatStore = create<ChatStoreState>((set, get) => ({
-  conversations: [],
-  messagesByConversation: {},
-  friends: [],
-  friendRequests: [],
+  conversations: initialChatCache?.conversations ?? [],
+  messagesByConversation: initialChatCache?.messagesByConversation ?? {},
+  friends: initialChatCache?.friends ?? [],
+  friendRequests: initialChatCache?.friendRequests ?? [],
   officialAccounts: INITIAL_OAS,
   timelinePosts: createInitialTimelinePosts(),
   sentFriendPhones: [],
   activeConversationId: null,
-  hydratedUserId: null,
+  hydratedUserId: initialCachedUser?._id ?? null,
   syncStatus: 'idle',
-  lastSyncedAt: null,
+  lastSyncedAt: initialChatCache?.updatedAt || null,
   loadingConversations: false,
   loadingFriends: false,
   loadingMessages: {},
   loadingMoreMessages: {},
-  hasMoreMessages: {},
-  nextCursorByConversation: {},
+  hasMoreMessages: initialChatCache?.hasMoreMessages ?? {},
+  nextCursorByConversation: initialChatCache?.nextCursorByConversation ?? {},
 
   setActiveConversationId: (id) => set({ activeConversationId: id }),
 

@@ -41,10 +41,11 @@ interface AuthState {
 }
 
 let syncSessionPromise: Promise<boolean> | null = null;
+const initialCachedUser = getCachedUser();
 
 export const useAuthStore = create<AuthState>((set, get) => ({
-  user: null,
-  loading: true,
+  user: initialCachedUser,
+  loading: !initialCachedUser,
   isSessionReady: false,
   isSyncing: false,
   isOffline: false,
@@ -94,11 +95,17 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   init: async () => {
     try {
       const cachedUser = getCachedUser();
+      if (cachedUser) {
+        // Hydrate ngay lập tức trước khi đọc Keychain (async) để không chặn render
+        useChatStore.getState().hydrateFromCache(cachedUser._id);
+      }
+
       const rt = await getRefreshToken();
 
       if (!rt) {
         if (cachedUser) {
           clearAllCache();
+          useChatStore.getState().reset();
         }
         set({
           user: null,
@@ -110,8 +117,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       }
 
       if (cachedUser) {
-        // Hydrate toàn bộ danh sách hội thoại & tin nhắn đã lưu từ MMKV ngay lập tức
-        useChatStore.getState().hydrateFromCache(cachedUser._id);
         set({
           user: cachedUser,
           loading: false,

@@ -28,8 +28,9 @@ export const connectSocket = (): Socket | null => {
     },
     transports: ['websocket'],
     reconnection: true,
-    reconnectionAttempts: 10,
+    reconnectionAttempts: Infinity,
     reconnectionDelay: 1000,
+    reconnectionDelayMax: 15000,
   });
 
   socket.on('connect', () => {

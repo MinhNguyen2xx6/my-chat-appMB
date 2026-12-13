@@ -48,6 +48,9 @@ export default function ChatDetailScreen() {
   const hasMore = useChatStore(
     (s) => s.hasMoreMessages[conversationId] ?? false,
   );
+  const loadingMessages = useChatStore(
+    (s) => s.loadingMessages[conversationId] ?? false,
+  );
   const loadingMore = useChatStore(
     (s) => s.loadingMoreMessages[conversationId] ?? false,
   );
@@ -61,6 +64,7 @@ export default function ChatDetailScreen() {
   const loadMoreMessages = useChatStore((s) => s.loadMoreMessages);
   const fetchConversationById = useChatStore((s) => s.fetchConversationById);
   const myUserId = useAuthStore((s) => s.user?._id);
+  const isSessionReady = useAuthStore((s) => s.isSessionReady);
 
   const listRef = useRef<FlatList<Message>>(null);
   const isNearBottomRef = useRef(true);
@@ -77,11 +81,25 @@ export default function ChatDetailScreen() {
 
     setActiveConversationId(conversationId);
     markAsRead(conversationId);
-    fetchMessages(conversationId);
 
+    return () => {
+      setActiveConversationId(null);
+    };
+  }, [conversationId, setActiveConversationId, markAsRead]);
+
+  // Hiển thị tin nhắn từ cache ngay lập tức; chỉ gọi API đồng bộ nền khi phiên đã sẵn sàng
+  useEffect(() => {
     const exists = useChatStore
       .getState()
       .conversations.some((c) => c.id === conversationId);
+
+    if (!isSessionReady) {
+      setLoadingConv(!exists);
+      return;
+    }
+
+    fetchMessages(conversationId);
+
     if (!exists) {
       setLoadingConv(true);
       fetchConversationById(conversationId).finally(() =>
@@ -90,17 +108,7 @@ export default function ChatDetailScreen() {
     } else {
       setLoadingConv(false);
     }
-
-    return () => {
-      setActiveConversationId(null);
-    };
-  }, [
-    conversationId,
-    setActiveConversationId,
-    markAsRead,
-    fetchMessages,
-    fetchConversationById,
-  ]);
+  }, [conversationId, isSessionReady, fetchMessages, fetchConversationById]);
 
   // Chỉ tự cuộn xuống đáy khi mới mở hội thoại hoặc khi có tin mới ở cuối lúc người dùng đang ở gần đáy
   useEffect(() => {
@@ -337,19 +345,26 @@ export default function ChatDetailScreen() {
             ) : null
           }
           ListEmptyComponent={
-            <View style={styles.emptyChat}>
-              <Avatar
-                name={conversation.name}
-                uri={conversation.avatarUrl}
-                size={68}
-                isGroup={conversation.isGroup}
-                members={conversation.members}
-              />
-              <Text style={styles.emptyChatName}>{conversation.name}</Text>
-              <Text style={styles.emptyChatSub}>
-                Hãy gửi lời chào để bắt đầu cuộc trò chuyện!
-              </Text>
-            </View>
+            loadingMessages ? (
+              <View style={styles.emptyChat}>
+                <ActivityIndicator size="small" color={Theme.colors.primary} />
+                <Text style={styles.emptyChatSub}>Đang tải tin nhắn...</Text>
+              </View>
+            ) : (
+              <View style={styles.emptyChat}>
+                <Avatar
+                  name={conversation.name}
+                  uri={conversation.avatarUrl}
+                  size={68}
+                  isGroup={conversation.isGroup}
+                  members={conversation.members}
+                />
+                <Text style={styles.emptyChatName}>{conversation.name}</Text>
+                <Text style={styles.emptyChatSub}>
+                  Hãy gửi lời chào để bắt đầu cuộc trò chuyện!
+                </Text>
+              </View>
+            )
           }
           renderItem={({ item, index }) => {
             const prev = index > 0 ? messages[index - 1] : null;

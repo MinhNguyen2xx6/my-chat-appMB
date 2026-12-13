@@ -9,6 +9,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Badge from '../../components/common/Badge';
 import { Theme } from '../../config/theme';
+import { useAuthStore } from '../../store/useAuthStore';
 import { useChatStore } from '../../store/useChatStore';
 import { MainTabKey } from '../../types';
 import ConversationListScreen from './ConversationListScreen';
@@ -41,17 +42,16 @@ export default function MainShellScreen() {
     profile: false,
   });
 
+  const isSessionReady = useAuthStore((s) => s.isSessionReady);
   const conversations = useChatStore((s) => s.conversations);
   const friendRequestsCount = useChatStore((s) => s.friendRequests.length);
-  const fetchConversations = useChatStore((s) => s.fetchConversations);
-  const fetchFriends = useChatStore((s) => s.fetchFriends);
-  const fetchFriendRequests = useChatStore((s) => s.fetchFriendRequests);
+  const syncAll = useChatStore((s) => s.syncAll);
 
   useEffect(() => {
-    fetchConversations();
-    fetchFriends();
-    fetchFriendRequests();
-  }, [fetchConversations, fetchFriends, fetchFriendRequests]);
+    if (isSessionReady) {
+      syncAll();
+    }
+  }, [isSessionReady, syncAll]);
 
   const handleSelectTab = (key: MainTabKey) => {
     setActiveTab(key);

@@ -87,15 +87,17 @@ export const updateConversationPreferences = (
   payload: { isPinned?: boolean; mutedUntil?: string | null },
 ) => api.patch(`/conversations/${convId}/preferences`, payload);
 
-// Gửi tin nhắn văn bản (có hỗ trợ replyTo)
+// Gửi tin nhắn văn bản (có hỗ trợ replyTo & clientMessageId chống gửi trùng)
 export const sendTextMessage = (
   convId: string,
   text: string,
   replyTo?: string,
+  clientMessageId?: string,
 ) =>
   api.post(`/conversations/${convId}/messages`, {
     text,
     ...(replyTo ? { replyTo } : {}),
+    ...(clientMessageId ? { clientMessageId } : {}),
   });
 
 // Lấy danh sách 8 bộ sticker hợp lệ từ server
@@ -109,6 +111,7 @@ export const sendStickerMessage = (
     packId?: string;
     emoji?: string;
     label?: string;
+    clientMessageId?: string;
   },
 ) =>
   api.post(`/conversations/${convId}/messages`, {
@@ -121,17 +124,23 @@ export const sendStickerMessage = (
       label: payload.label,
     },
     stickerId: payload.stickerId,
+    ...(payload.clientMessageId
+      ? { clientMessageId: payload.clientMessageId }
+      : {}),
   });
 
 // Gửi tin nhắn vị trí
 export const sendLocationMessage = (
   convId: string,
-  payload: { name: string; address: string },
+  payload: { name: string; address: string; clientMessageId?: string },
 ) =>
   api.post(`/conversations/${convId}/messages`, {
     type: 'location',
     text: `📍 ${payload.name} — ${payload.address}`,
-    location: payload,
+    location: { name: payload.name, address: payload.address },
+    ...(payload.clientMessageId
+      ? { clientMessageId: payload.clientMessageId }
+      : {}),
   });
 
 // Sửa tin nhắn văn bản (trong vòng 15 phút)

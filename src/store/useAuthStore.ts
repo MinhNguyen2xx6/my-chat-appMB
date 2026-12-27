@@ -11,11 +11,16 @@ import { unregisterFcmOnSignOut } from '../services/fcm';
 import { disconnectSocket } from '../services/socket';
 import { useBackupStore } from './useBackupStore';
 import { useChatStore } from './useChatStore';
-import { getRefreshToken, clearTokens } from '../utils/storage';
+import {
+  getRefreshToken,
+  clearTokens,
+  getOrCreateCacheEncryptionKey,
+} from '../utils/storage';
 import {
   clearAllCache,
   clearCachedChatData,
   clearCachedUser,
+  enableCacheEncryption,
   getCachedUser,
   saveCachedUser,
 } from '../utils/cache';
@@ -116,6 +121,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         // Hydrate ngay lập tức trước khi đọc Keychain (async) để không chặn render
         useChatStore.getState().hydrateFromCache(cachedUser._id);
       }
+
+      // Kích hoạt mã hóa MMKV at-rest bằng khóa từ Keychain ở nền
+      getOrCreateCacheEncryptionKey()
+        .then(enableCacheEncryption)
+        .catch(() => {});
 
       const rt = await getRefreshToken();
 

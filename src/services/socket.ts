@@ -31,6 +31,7 @@ export const connectSocket = (): Socket | null => {
     reconnectionAttempts: Infinity,
     reconnectionDelay: 1000,
     reconnectionDelayMax: 15000,
+    randomizationFactor: 0.5,
   });
 
   socket.on('connect', () => {

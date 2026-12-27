@@ -88,6 +88,8 @@ const INITIAL_CALL_STATE = {
   iceState: 'new',
 };
 
+let lastIceRestartAt = 0;
+
 export const useCallStore = create<CallStoreState>((set, get) => ({
   ...INITIAL_CALL_STATE,
 
@@ -247,6 +249,22 @@ export const useCallStore = create<CallStoreState>((set, get) => ({
               connectedAt: s.connectedAt ?? Date.now(),
               statusMessage: '',
             }));
+          } else if (connState === 'disconnected' || connState === 'failed') {
+            const { callId: cid, direction } = get();
+            set({ statusMessage: 'Đang khôi phục kết nối cuộc gọi...' });
+            // Phía gọi chủ động restartIce để tránh SDP glare (tối đa 1 lần / 5s)
+            if (
+              cid &&
+              direction === 'outgoing' &&
+              Date.now() - lastIceRestartAt > 5000
+            ) {
+              lastIceRestartAt = Date.now();
+              webrtcService.restartIce().then((offer) => {
+                if (offer && get().callId === cid) {
+                  getSocket()?.emit('call:offer', { callId: cid, sdp: offer });
+                }
+              });
+            }
           }
         },
       });
@@ -396,6 +414,22 @@ export const useCallStore = create<CallStoreState>((set, get) => ({
               connectedAt: s.connectedAt ?? Date.now(),
               statusMessage: '',
             }));
+          } else if (connState === 'disconnected' || connState === 'failed') {
+            const { callId: cid, direction } = get();
+            set({ statusMessage: 'Đang khôi phục kết nối cuộc gọi...' });
+            // Phía gọi chủ động restartIce để tránh SDP glare (tối đa 1 lần / 5s)
+            if (
+              cid &&
+              direction === 'outgoing' &&
+              Date.now() - lastIceRestartAt > 5000
+            ) {
+              lastIceRestartAt = Date.now();
+              webrtcService.restartIce().then((offer) => {
+                if (offer && get().callId === cid) {
+                  getSocket()?.emit('call:offer', { callId: cid, sdp: offer });
+                }
+              });
+            }
           }
         },
       });

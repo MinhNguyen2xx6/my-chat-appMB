@@ -7,10 +7,14 @@ export type MainTabKey =
 export type MessageType =
   | 'text'
   | 'image'
+  | 'video'
+  | 'audio'
   | 'file'
   | 'sticker'
   | 'voice'
-  | 'location';
+  | 'location'
+  | 'call'
+  | 'system';
 
 export type MessageStatus = 'sending' | 'sent' | 'seen' | 'failed';
 
@@ -20,8 +24,15 @@ export interface Member {
   avatarUrl?: string;
   isOnline: boolean;
   lastActiveText?: string;
-  role?: 'admin' | 'member';
+  role?: 'owner' | 'admin' | 'member';
   phone?: string;
+}
+
+export interface CallInfo {
+  callId?: string;
+  mediaType: 'audio' | 'video';
+  status: 'ended' | 'missed' | 'rejected' | 'cancelled' | 'busy';
+  durationSec: number;
 }
 
 export interface Message {
@@ -37,14 +48,19 @@ export interface Message {
   imageUrl?: string;
   imageType?: string;
   imageFileName?: string;
+  fileUrl?: string;
+  fileKey?: string;
+  mimeType?: string;
   fileName?: string;
   fileSize?: string;
+  fileSizeBytes?: number;
   fileExt?: string;
   stickerEmoji?: string;
   stickerLabel?: string;
   voiceDurationSec?: number;
   locationName?: string;
   locationAddress?: string;
+  callInfo?: CallInfo;
 }
 
 export interface Conversation {
@@ -53,6 +69,9 @@ export interface Conversation {
   isGroup: boolean;
   avatarUrl?: string;
   members: Member[];
+  createdBy?: string;
+  admins?: string[];
+  allowMemberInvite?: boolean;
   lastMessageText: string;
   lastMessageSender?: string;
   lastMessageTime: number;
@@ -116,4 +135,6 @@ export type MainStackParamList = {
   FriendRequests: undefined;
   AddFriend: { initialTab?: 'phone' | 'qr' } | undefined;
   CreateGroup: undefined;
+  IncomingCall: undefined;
+  VideoCall: undefined;
 };

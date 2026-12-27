@@ -82,8 +82,11 @@ export interface SendMessagePayload {
   imageUrl?: string;
   imageType?: string;
   imageFileName?: string;
+  fileUrl?: string;
+  mimeType?: string;
   fileName?: string;
   fileSize?: string;
+  fileSizeBytes?: number;
   fileExt?: string;
   stickerEmoji?: string;
   stickerLabel?: string;
@@ -91,6 +94,60 @@ export interface SendMessagePayload {
   locationName?: string;
   locationAddress?: string;
 }
+
+const formatFileSize = (bytes?: number): string => {
+  if (!bytes || !Number.isFinite(bytes) || bytes <= 0) {
+    return '';
+  }
+  if (bytes < 1024) {
+    return `${bytes} B`;
+  }
+  if (bytes < 1024 * 1024) {
+    return `${(bytes / 1024).toFixed(1)} KB`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+};
+
+const extractFileExt = (fileName?: string, mimeType?: string): string => {
+  if (fileName && fileName.includes('.')) {
+    const ext = fileName.split('.').pop()?.trim().toUpperCase();
+    if (ext && ext.length <= 6) {
+      return ext;
+    }
+  }
+  if (mimeType && mimeType.includes('/')) {
+    return mimeType.split('/').pop()?.trim().toUpperCase().slice(0, 6) || 'FILE';
+  }
+  return 'FILE';
+};
+
+const formatLastMessagePreview = (lastMsg: any, fallback: string): string => {
+  if (!lastMsg) {
+    return fallback;
+  }
+  if (lastMsg.text) {
+    return lastMsg.text;
+  }
+  switch (lastMsg.type) {
+    case 'image':
+      return '[Hình ảnh]';
+    case 'video':
+      return '[Video]';
+    case 'audio':
+    case 'voice':
+      return '[Tin nhắn thoại]';
+    case 'file':
+      return lastMsg.fileName ? `[Tệp] ${lastMsg.fileName}` : '[Tệp đính kèm]';
+    case 'call':
+      return '[Cuộc gọi]';
+    case 'sticker':
+      return '[Sticker]';
+    case 'location':
+      return '[Vị trí]';
+    default:
+      return fallback;
+  }
+};
 
 interface ChatStoreState {
   conversations: Conversation[];
@@ -135,6 +192,38 @@ interface ChatStoreState {
   toggleBlockConversation: (id: string) => void;
   getOrCreateDirectConversation: (friend: Friend) => Promise<string>;
 
+  // Group actions
+  createGroup: (
+    name: string,
+    memberIds: string[],
+    allowMemberInvite?: boolean,
+  ) => Promise<Conversation | null>;
+  updateGroup: (
+    convId: string,
+    payload: { name?: string; allowMemberInvite?: boolean },
+  ) => Promise<Conversation | null>;
+  updateGroupAvatar: (
+    convId: string,
+    imageUri: string,
+    mimeType?: string,
+    fileName?: string,
+  ) => Promise<Conversation | null>;
+  addGroupMembers: (
+    convId: string,
+    memberIds: string[],
+  ) => Promise<Conversation | null>;
+  removeGroupMember: (
+    convId: string,
+    userId: string,
+  ) => Promise<Conversation | null>;
+  updateGroupAdmin: (
+    convId: string,
+    userId: string,
+    isAdmin: boolean,
+  ) => Promise<Conversation | null>;
+  upsertConversationFromSocket: (backendConv: any) => void;
+  removeConversationFromSocket: (convId: string) => void;
+
   // Messaging actions
   sendMessage: (payload: SendMessagePayload) => Promise<void>;
   retryMessage: (conversationId: string, messageId: string) => Promise<void>;
@@ -164,19 +253,80 @@ const mapBackendConversation = (
   c: any,
   existing?: Conversation,
 ): Conversation => {
-  const p = c.participant || {};
   const convId = String(c._id);
+  const isGroup = c.type === 'group' || Boolean(c.isGroup);
+  const serverUnread =
+    typeof c.unreadCount === 'number' ? c.unreadCount : undefined;
+
+  if (isGroup) {
+    const groupInfo = c.group || {};
+    const createdBy = groupInfo.createdBy ? String(groupInfo.createdBy) : undefined;
+    const admins: string[] = Array.isArray(groupInfo.admins)
+      ? groupInfo.admins.map((a: any) => String(a))
+      : [];
+    const adminSet = new Set(admins);
+
+    const rawParticipants = Array.isArray(c.participants) ? c.participants : [];
+    const members = rawParticipants.map((u: any) => {
+      const uid = String(u._id || u.id);
+      const online = Boolean(u.online);
+      const role: 'owner' | 'admin' | 'member' =
+        createdBy && uid === createdBy
+          ? 'owner'
+          : adminSet.has(uid)
+            ? 'admin'
+            : 'member';
+      return {
+        id: uid,
+        name: u.displayName || u.username || 'Thành viên',
+        avatarUrl: resolveMediaUrl(u.avatarUrl),
+        isOnline: online,
+        lastActiveText: formatLastSeenText(online, u.lastSeenAt),
+        role,
+        phone: u.username || '',
+      };
+    });
+
+    const anyOnline = members.some((m: any) => m.isOnline);
+    const groupAvatarUrl = resolveMediaUrl(groupInfo.avatarUrl);
+
+    return {
+      id: convId,
+      name: groupInfo.name || existing?.name || 'Nhóm MyChat',
+      isGroup: true,
+      avatarUrl: groupAvatarUrl ?? existing?.avatarUrl,
+      members,
+      createdBy,
+      admins,
+      allowMemberInvite: Boolean(groupInfo.allowMemberInvite),
+      lastMessageText: formatLastMessagePreview(
+        c.lastMessage,
+        existing?.lastMessageText || 'Chưa có tin nhắn',
+      ),
+      lastMessageSender: c.lastMessage?.sender ?? existing?.lastMessageSender,
+      lastMessageTime: c.lastMessage?.createdAt
+        ? new Date(c.lastMessage.createdAt).getTime()
+        : c.updatedAt
+          ? new Date(c.updatedAt).getTime()
+          : existing?.lastMessageTime ?? Date.now(),
+      unreadCount: serverUnread ?? existing?.unreadCount ?? 0,
+      isPinned: existing?.isPinned ?? false,
+      isMuted: existing?.isMuted ?? false,
+      isBlocked: existing?.isBlocked,
+      isOnline: anyOnline,
+      lastActiveText: `${members.length} thành viên`,
+    };
+  }
+
+  const p = c.participant || {};
   const avatarUrl = resolveMediaUrl(p.avatarUrl);
   const isOnline = Boolean(p.online);
   const lastActiveText = formatLastSeenText(isOnline, p.lastSeenAt);
 
-  const serverUnread =
-    typeof c.unreadCount === 'number' ? c.unreadCount : undefined;
-
   return {
     id: convId,
     name: p.displayName || p.username || 'Người dùng MyChat',
-    isGroup: Boolean(c.isGroup),
+    isGroup: false,
     avatarUrl,
     members: [
       {
@@ -187,11 +337,10 @@ const mapBackendConversation = (
         lastActiveText,
       },
     ],
-    lastMessageText:
-      c.lastMessage?.text ||
-      (c.lastMessage?.type === 'image'
-        ? '[Hình ảnh]'
-        : existing?.lastMessageText || 'Bắt đầu cuộc trò chuyện'),
+    lastMessageText: formatLastMessagePreview(
+      c.lastMessage,
+      existing?.lastMessageText || 'Bắt đầu cuộc trò chuyện',
+    ),
     lastMessageSender: c.lastMessage?.sender ?? existing?.lastMessageSender,
     lastMessageTime: c.lastMessage?.createdAt
       ? new Date(c.lastMessage.createdAt).getTime()
@@ -210,19 +359,67 @@ const mapBackendConversation = (
 const mapBackendMessage = (m: any, currentUserId?: string): Message => {
   const senderId = String(m.sender?._id || m.sender);
   const isMe = currentUserId ? senderId === String(currentUserId) : false;
-  const imageUrl = resolveMediaUrl(m.imageUrl);
+  const att = m.attachment || {};
+  const attUrl = resolveMediaUrl(att.url);
+  const imageUrl = resolveMediaUrl(m.imageUrl) ?? (m.type === 'image' ? attUrl : undefined);
   const senderName = isMe
     ? 'Bạn'
-    : m.sender?.displayName || m.sender?.username || '';
+    : m.senderInfo?.displayName ||
+      m.senderInfo?.username ||
+      m.sender?.displayName ||
+      m.sender?.username ||
+      '';
+
+  let mappedType: MessageType = 'text';
+  if (
+    [
+      'text',
+      'image',
+      'video',
+      'audio',
+      'file',
+      'sticker',
+      'location',
+      'call',
+      'system',
+    ].includes(m.type)
+  ) {
+    mappedType = m.type === 'audio' ? 'voice' : (m.type as MessageType);
+  }
+
+  let content = m.text || '';
+  if (!content) {
+    if (mappedType === 'image') content = '[Hình ảnh]';
+    else if (mappedType === 'video') content = att.fileName || '[Video]';
+    else if (mappedType === 'voice') content = '[Tin nhắn thoại]';
+    else if (mappedType === 'file') content = att.fileName || '[Tệp đính kèm]';
+    else if (mappedType === 'call') content = '[Cuộc gọi]';
+  }
 
   return {
     id: String(m._id),
     conversationId: String(m.conversation),
     senderId,
     senderName,
-    type: m.type === 'image' ? 'image' : 'text',
-    content: m.text || (m.type === 'image' ? '[Hình ảnh]' : ''),
+    type: mappedType,
+    content,
     imageUrl,
+    fileUrl: attUrl,
+    fileKey: att.key,
+    mimeType: att.mimeType,
+    fileName: att.fileName,
+    fileSize: formatFileSize(att.size),
+    fileSizeBytes: att.size,
+    fileExt: extractFileExt(att.fileName, att.mimeType),
+    voiceDurationSec: att.duration,
+    callInfo: m.callInfo
+      ? {
+          callId: m.callInfo.callId ? String(m.callInfo.callId) : undefined,
+          mediaType: m.callInfo.mediaType,
+          status: m.callInfo.status,
+          durationSec: m.callInfo.durationSec ?? 0,
+        }
+      : undefined,
     createdAt: m.createdAt ? new Date(m.createdAt).getTime() : Date.now(),
     status: 'seen',
   };
@@ -660,7 +857,131 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
   },
 
   leaveGroup: async (id) => {
-    await get().deleteConversation(id);
+    await convApi.leaveGroup(id);
+    set((state) => {
+      const nextMessages = { ...state.messagesByConversation };
+      delete nextMessages[id];
+      return {
+        conversations: state.conversations.filter((c) => c.id !== id),
+        messagesByConversation: nextMessages,
+      };
+    });
+  },
+
+  createGroup: async (name, memberIds, allowMemberInvite = false) => {
+    const { data } = await convApi.createGroup({
+      name,
+      memberIds,
+      allowMemberInvite,
+    });
+    if (data?.conversation) {
+      const mapped = mapBackendConversation(data.conversation);
+      set((s) => ({
+        conversations: s.conversations.some((c) => c.id === mapped.id)
+          ? s.conversations.map((c) => (c.id === mapped.id ? mapped : c))
+          : [mapped, ...s.conversations],
+      }));
+      return mapped;
+    }
+    return null;
+  },
+
+  updateGroup: async (convId, payload) => {
+    const { data } = await convApi.updateGroup(convId, payload);
+    if (data?.conversation) {
+      const existing = get().conversations.find((c) => c.id === convId);
+      const mapped = mapBackendConversation(data.conversation, existing);
+      set((s) => ({
+        conversations: s.conversations.map((c) => (c.id === convId ? mapped : c)),
+      }));
+      return mapped;
+    }
+    return null;
+  },
+
+  updateGroupAvatar: async (convId, imageUri, mimeType, fileName) => {
+    const formData = new FormData();
+    formData.append('image', {
+      uri: imageUri,
+      type: mimeType || 'image/jpeg',
+      name: fileName || `group_${Date.now()}.jpg`,
+    } as any);
+    const { data } = await convApi.updateGroupAvatar(convId, formData);
+    if (data?.conversation) {
+      const existing = get().conversations.find((c) => c.id === convId);
+      const mapped = mapBackendConversation(data.conversation, existing);
+      set((s) => ({
+        conversations: s.conversations.map((c) => (c.id === convId ? mapped : c)),
+      }));
+      return mapped;
+    }
+    return null;
+  },
+
+  addGroupMembers: async (convId, memberIds) => {
+    const { data } = await convApi.addGroupMembers(convId, memberIds);
+    if (data?.conversation) {
+      const existing = get().conversations.find((c) => c.id === convId);
+      const mapped = mapBackendConversation(data.conversation, existing);
+      set((s) => ({
+        conversations: s.conversations.map((c) => (c.id === convId ? mapped : c)),
+      }));
+      return mapped;
+    }
+    return null;
+  },
+
+  removeGroupMember: async (convId, userId) => {
+    const { data } = await convApi.removeGroupMember(convId, userId);
+    if (data?.conversation) {
+      const existing = get().conversations.find((c) => c.id === convId);
+      const mapped = mapBackendConversation(data.conversation, existing);
+      set((s) => ({
+        conversations: s.conversations.map((c) => (c.id === convId ? mapped : c)),
+      }));
+      return mapped;
+    }
+    return null;
+  },
+
+  updateGroupAdmin: async (convId, userId, isAdmin) => {
+    const { data } = await convApi.updateGroupAdmin(convId, userId, isAdmin);
+    if (data?.conversation) {
+      const existing = get().conversations.find((c) => c.id === convId);
+      const mapped = mapBackendConversation(data.conversation, existing);
+      set((s) => ({
+        conversations: s.conversations.map((c) => (c.id === convId ? mapped : c)),
+      }));
+      return mapped;
+    }
+    return null;
+  },
+
+  upsertConversationFromSocket: (backendConv) => {
+    if (!backendConv?._id) {
+      return;
+    }
+    const convId = String(backendConv._id);
+    set((s) => {
+      const existing = s.conversations.find((c) => c.id === convId);
+      const mapped = mapBackendConversation(backendConv, existing);
+      return {
+        conversations: existing
+          ? s.conversations.map((c) => (c.id === convId ? mapped : c))
+          : [mapped, ...s.conversations],
+      };
+    });
+  },
+
+  removeConversationFromSocket: (convId) => {
+    set((s) => {
+      const nextMessages = { ...s.messagesByConversation };
+      delete nextMessages[convId];
+      return {
+        conversations: s.conversations.filter((c) => c.id !== convId),
+        messagesByConversation: nextMessages,
+      };
+    });
   },
 
   toggleBlockConversation: (id) =>
@@ -758,7 +1079,8 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
   },
 
   sendMessage: async (payload) => {
-    if (payload.type !== 'text' && payload.type !== 'image') {
+    const supported: MessageType[] = ['text', 'image', 'file', 'video', 'audio', 'voice'];
+    if (!supported.includes(payload.type)) {
       return;
     }
 
@@ -766,23 +1088,39 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
     const tempId = makeTempId();
     const now = Date.now();
     const previewText =
-      payload.type === 'image' ? '[Hình ảnh]' : payload.content;
+      payload.type === 'image'
+        ? '[Hình ảnh]'
+        : payload.type === 'video'
+          ? `[Video] ${payload.fileName || ''}`.trim()
+          : payload.type === 'voice' || payload.type === 'audio'
+            ? '[Tin nhắn thoại]'
+            : payload.type === 'file'
+              ? payload.fileName
+                ? `[Tệp] ${payload.fileName}`
+                : '[Tệp đính kèm]'
+              : payload.content;
 
     const optimisticMsg: Message = {
       id: tempId,
       conversationId: payload.conversationId,
       senderId: myId,
       senderName: 'Bạn',
-      type: payload.type,
-      content: previewText,
+      type: payload.type === 'audio' ? 'voice' : payload.type,
+      content: payload.type === 'text' ? payload.content : previewText,
       createdAt: now,
       status: 'sending',
       imageUrl: payload.imageUrl,
       imageType: payload.imageType,
       imageFileName: payload.imageFileName,
+      fileUrl: payload.fileUrl,
+      mimeType: payload.mimeType,
       fileName: payload.fileName,
-      fileSize: payload.fileSize,
-      fileExt: payload.fileExt,
+      fileSize:
+        payload.fileSize ||
+        (payload.fileSizeBytes ? formatFileSize(payload.fileSizeBytes) : undefined),
+      fileSizeBytes: payload.fileSizeBytes,
+      fileExt:
+        payload.fileExt || extractFileExt(payload.fileName, payload.mimeType),
       stickerEmoji: payload.stickerEmoji,
       stickerLabel: payload.stickerLabel,
       voiceDurationSec: payload.voiceDurationSec,
@@ -830,6 +1168,34 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
           formData,
         );
         data = res.data;
+      } else if (
+        (payload.type === 'file' ||
+          payload.type === 'video' ||
+          payload.type === 'audio' ||
+          payload.type === 'voice') &&
+        payload.fileUrl
+      ) {
+        const formData = new FormData();
+        const kind =
+          payload.type === 'video'
+            ? 'video'
+            : payload.type === 'audio' || payload.type === 'voice'
+              ? 'audio'
+              : 'file';
+        formData.append('kind', kind);
+        if (payload.voiceDurationSec !== undefined) {
+          formData.append('duration', String(payload.voiceDurationSec));
+        }
+        formData.append('file', {
+          uri: payload.fileUrl,
+          type: payload.mimeType || 'application/octet-stream',
+          name: payload.fileName || `file_${Date.now()}`,
+        } as any);
+        const res = await convApi.sendFileMessage(
+          payload.conversationId,
+          formData,
+        );
+        data = res.data;
       } else {
         const res = await convApi.sendTextMessage(
           payload.conversationId,
@@ -839,8 +1205,8 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
       }
 
       if (data?.message?._id) {
-        const realId = String(data.message._id);
-        const serverImageUrl = resolveMediaUrl(data.message.imageUrl);
+        const mappedReal = mapBackendMessage(data.message, myId);
+        const realId = mappedReal.id;
         set((state) => {
           const list =
             state.messagesByConversation[payload.conversationId] ?? [];
@@ -853,9 +1219,9 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
                 : list.map((m) =>
                     m.id === tempId
                       ? {
-                          ...m,
-                          id: realId,
-                          imageUrl: serverImageUrl ?? m.imageUrl,
+                          ...mappedReal,
+                          imageUrl: mappedReal.imageUrl ?? m.imageUrl,
+                          fileUrl: mappedReal.fileUrl ?? m.fileUrl,
                           status: 'sent',
                         }
                       : m,
@@ -918,6 +1284,13 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
       imageUrl: target.imageUrl,
       imageType: target.imageType,
       imageFileName: target.imageFileName,
+      fileUrl: target.fileUrl,
+      mimeType: target.mimeType,
+      fileName: target.fileName,
+      fileSize: target.fileSize,
+      fileSizeBytes: target.fileSizeBytes,
+      fileExt: target.fileExt,
+      voiceDurationSec: target.voiceDurationSec,
     });
   },
 
@@ -939,7 +1312,11 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
           m.status === 'sending' &&
           m.senderId === msg.senderId &&
           m.type === msg.type &&
-          (m.type === 'image' || m.content === msg.content),
+          (m.type === 'image' ||
+            m.type === 'file' ||
+            m.type === 'video' ||
+            m.type === 'voice' ||
+            m.content === msg.content),
       );
 
       let nextList: Message[];

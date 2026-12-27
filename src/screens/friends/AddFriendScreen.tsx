@@ -46,8 +46,12 @@ export default function AddFriendScreen() {
   const {
     sentFriendPhones,
     friendRequests,
+    friendSuggestions,
+    loadingSuggestions,
     sendFriendRequestById,
     acceptFriendRequest,
+    fetchFriendSuggestions,
+    fetchSentFriendRequests,
   } = useChatStore();
 
   const [tab, setTab] = useState<'username' | 'qr'>(
@@ -76,6 +80,12 @@ export default function AddFriendScreen() {
   const [scannerOpen, setScannerOpen] = useState(false);
   const scanLockRef = useRef(false);
   const backDevice = useCameraDevice('back');
+
+  // Tải danh sách gợi ý bạn chung & lời mời đã gửi khi mở màn Thêm bạn
+  useEffect(() => {
+    fetchFriendSuggestions();
+    fetchSentFriendRequests();
+  }, [fetchFriendSuggestions, fetchSentFriendRequests]);
 
   // Tìm kiếm theo tên người dùng (chống race condition khi gõ nhanh)
   useEffect(() => {
@@ -449,20 +459,96 @@ export default function AddFriendScreen() {
             </View>
           </View>
 
-          <Text style={styles.sectionTitle}>
-            {keyword.trim()
-              ? 'Kết quả tìm kiếm'
-              : 'Nhập tên người dùng để tìm kiếm bạn bè'}
-          </Text>
-
-          {keyword.trim() && searchResults.length === 0 && !searching ? (
-            <View style={styles.emptyCard}>
-              <Text style={styles.emptyText}>
-                Không tìm thấy người dùng phù hợp với "{keyword.trim()}"
-              </Text>
-            </View>
+          {keyword.trim() ? (
+            <>
+              <Text style={styles.sectionTitle}>Kết quả tìm kiếm</Text>
+              {searchResults.length === 0 && !searching ? (
+                <View style={styles.emptyCard}>
+                  <Text style={styles.emptyText}>
+                    Không tìm thấy người dùng phù hợp với "{keyword.trim()}"
+                  </Text>
+                </View>
+              ) : (
+                searchResults.map(renderUserCard)
+              )}
+            </>
           ) : (
-            searchResults.map(renderUserCard)
+            <>
+              <View style={styles.suggestionHeader}>
+                <Text style={styles.sectionTitle}>Gợi ý kết bạn</Text>
+                <TouchableOpacity
+                  onPress={() => fetchFriendSuggestions()}
+                  disabled={loadingSuggestions}
+                >
+                  <Text style={styles.refreshLink}>
+                    {loadingSuggestions ? 'Đang tải...' : 'Làm mới'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+
+              {loadingSuggestions && friendSuggestions.length === 0 ? (
+                <View style={styles.emptyCard}>
+                  <ActivityIndicator
+                    size="small"
+                    color={Theme.colors.primary}
+                  />
+                  <Text style={styles.emptyText}>
+                    Đang tìm gợi ý bạn chung...
+                  </Text>
+                </View>
+              ) : friendSuggestions.length === 0 ? (
+                <View style={styles.emptyCard}>
+                  <Text style={styles.emptyText}>
+                    Chưa có gợi ý bạn chung nào. Hãy nhập tên người dùng ở trên
+                    hoặc dùng Mã QR để kết bạn.
+                  </Text>
+                </View>
+              ) : (
+                friendSuggestions.map((s) => {
+                  const isSent = sentFriendPhones.includes(s.id);
+                  const isSubmitting = Boolean(submittingIds[s.id]);
+                  return (
+                    <View key={s.id} style={styles.userCard}>
+                      <Avatar name={s.name} uri={s.avatarUrl} size={46} />
+                      <View style={styles.userInfo}>
+                        <Text style={styles.userName}>{s.name}</Text>
+                        <Text style={styles.userPhone}>
+                          {s.username ? `@${s.username}` : ''}
+                          {s.username && s.mutualFriendsCount > 0 ? ' • ' : ''}
+                          {s.mutualFriendsCount > 0
+                            ? `${s.mutualFriendsCount} bạn chung`
+                            : ''}
+                        </Text>
+                      </View>
+                      <TouchableOpacity
+                        style={[
+                          styles.addBtn,
+                          (isSent || isSubmitting) && styles.addBtnSent,
+                        ]}
+                        disabled={isSent || isSubmitting}
+                        onPress={() => handleSend(s.id, s.name)}
+                      >
+                        {isSubmitting ? (
+                          <ActivityIndicator
+                            size="small"
+                            color={Theme.colors.primaryDark}
+                          />
+                        ) : (
+                          <Text
+                            style={[
+                              styles.addBtnText,
+                              isSent && styles.addBtnTextSent,
+                            ]}
+                          >
+                            {isSent ? 'Đã gửi' : 'Kết bạn'}
+                          </Text>
+                        )}
+                      </TouchableOpacity>
+                    </View>
+                  );
+                })
+              )}
+            </>
           )}
         </ScrollView>
       ) : (
@@ -738,6 +824,17 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: Theme.colors.textSecondary,
     marginTop: 4,
+  },
+  suggestionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 4,
+  },
+  refreshLink: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: Theme.colors.primaryDark,
   },
   userCard: {
     flexDirection: 'row',

@@ -106,6 +106,14 @@ export interface FriendRequest {
   mutualFriends: number;
 }
 
+export interface FriendSuggestion {
+  id: string;
+  name: string;
+  username: string;
+  avatarUrl?: string;
+  mutualFriendsCount: number;
+}
+
 export interface OfficialAccount {
   id: string;
   name: string;

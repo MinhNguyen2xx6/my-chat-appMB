@@ -17,6 +17,7 @@ export default function VideoCallScreen() {
     remoteStream,
     micEnabled,
     camEnabled,
+    speakerOn,
     peerMicEnabled,
     peerCamEnabled,
     connectedAt,
@@ -24,6 +25,7 @@ export default function VideoCallScreen() {
     iceState,
     toggleMic,
     toggleCam,
+    toggleSpeaker,
     switchCamera,
     endCall,
   } = useCallStore();
@@ -144,8 +146,10 @@ export default function VideoCallScreen() {
         <CallControls
           micEnabled={micEnabled}
           camEnabled={camEnabled}
+          speakerOn={speakerOn}
           onToggleMic={toggleMic}
           onToggleCam={toggleCam}
+          onToggleSpeaker={toggleSpeaker}
           onSwitchCamera={switchCamera}
           onEndCall={endCall}
         />

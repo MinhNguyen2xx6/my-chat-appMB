@@ -32,6 +32,7 @@ interface CallStoreState {
   remoteStream: MediaStream | null;
   micEnabled: boolean;
   camEnabled: boolean;
+  speakerOn: boolean;
   peerMicEnabled: boolean;
   peerCamEnabled: boolean;
   connectedAt: number | null;
@@ -49,6 +50,7 @@ interface CallStoreState {
   endCall: () => void;
   toggleMic: () => void;
   toggleCam: () => Promise<void>;
+  toggleSpeaker: () => void;
   switchCamera: () => void;
 
   // Socket signaling handlers
@@ -81,6 +83,7 @@ const INITIAL_CALL_STATE = {
   remoteStream: null,
   micEnabled: true,
   camEnabled: true,
+  speakerOn: false,
   peerMicEnabled: true,
   peerCamEnabled: true,
   connectedAt: null,
@@ -89,6 +92,52 @@ const INITIAL_CALL_STATE = {
 };
 
 let lastIceRestartAt = 0;
+
+const loadInCallManager = (): any => {
+  try {
+    const mod = require('react-native-incall-manager');
+    return mod?.default || mod;
+  } catch {
+    return null;
+  }
+};
+
+const startAudioSession = (mediaType: 'audio' | 'video') => {
+  const icm = loadInCallManager();
+  if (!icm) return;
+  try {
+    icm.start({ media: mediaType });
+    icm.setForceSpeakerphoneOn(mediaType === 'video');
+  } catch {
+    // ignore
+  }
+};
+
+const stopAudioSession = () => {
+  const icm = loadInCallManager();
+  if (!icm) return;
+  try {
+    icm.stop();
+  } catch {
+    // ignore
+  }
+};
+
+const triggerIceRestartWithFreshTurn = async (cid: string) => {
+  try {
+    const { data } = await callsApi.getIceServers();
+    const freshServers = data?.iceServers;
+    if (Array.isArray(freshServers) && freshServers.length > 0) {
+      useCallStore.setState({ iceServers: freshServers });
+    }
+  } catch {
+    // Dùng tiếp iceServers hiện tại nếu không làm mới được
+  }
+  const offer = await webrtcService.restartIce();
+  if (offer && useCallStore.getState().callId === cid) {
+    getSocket()?.emit('call:offer', { callId: cid, sdp: offer });
+  }
+};
 
 export const useCallStore = create<CallStoreState>((set, get) => ({
   ...INITIAL_CALL_STATE,
@@ -121,6 +170,7 @@ export const useCallStore = create<CallStoreState>((set, get) => ({
 
     try {
       const localStream = await webrtcService.startLocalMedia(mediaType);
+      startAudioSession(mediaType);
       set({
         status: 'calling',
         conversationId,
@@ -131,6 +181,7 @@ export const useCallStore = create<CallStoreState>((set, get) => ({
         remoteStream: null,
         micEnabled: true,
         camEnabled: mediaType === 'video',
+        speakerOn: mediaType === 'video',
         peerMicEnabled: true,
         peerCamEnabled: mediaType === 'video',
         connectedAt: null,
@@ -222,7 +273,12 @@ export const useCallStore = create<CallStoreState>((set, get) => ({
     }
 
     try {
-      set({ status: 'connecting', statusMessage: 'Đang kết nối...' });
+      startAudioSession(mediaType);
+      set({
+        status: 'connecting',
+        statusMessage: 'Đang kết nối...',
+        speakerOn: mediaType === 'video',
+      });
 
       await webrtcService.initPeerConnection(iceServers, mediaType, {
         onLocalStream: (stream) => set({ localStream: stream }),
@@ -252,18 +308,14 @@ export const useCallStore = create<CallStoreState>((set, get) => ({
           } else if (connState === 'disconnected' || connState === 'failed') {
             const { callId: cid, direction } = get();
             set({ statusMessage: 'Đang khôi phục kết nối cuộc gọi...' });
-            // Phía gọi chủ động restartIce để tránh SDP glare (tối đa 1 lần / 5s)
+            // Phía gọi chủ động lấy TURN mới và restartIce để tránh SDP glare (tối đa 1 lần / 5s)
             if (
               cid &&
               direction === 'outgoing' &&
               Date.now() - lastIceRestartAt > 5000
             ) {
               lastIceRestartAt = Date.now();
-              webrtcService.restartIce().then((offer) => {
-                if (offer && get().callId === cid) {
-                  getSocket()?.emit('call:offer', { callId: cid, sdp: offer });
-                }
-              });
+              triggerIceRestartWithFreshTurn(cid);
             }
           }
         },
@@ -378,6 +430,19 @@ export const useCallStore = create<CallStoreState>((set, get) => ({
     }
   },
 
+  toggleSpeaker: () => {
+    const next = !get().speakerOn;
+    set({ speakerOn: next });
+    const icm = loadInCallManager();
+    if (icm?.setForceSpeakerphoneOn) {
+      try {
+        icm.setForceSpeakerphoneOn(next);
+      } catch {
+        // ignore
+      }
+    }
+  },
+
   switchCamera: () => {
     webrtcService.switchCamera();
   },
@@ -417,18 +482,14 @@ export const useCallStore = create<CallStoreState>((set, get) => ({
           } else if (connState === 'disconnected' || connState === 'failed') {
             const { callId: cid, direction } = get();
             set({ statusMessage: 'Đang khôi phục kết nối cuộc gọi...' });
-            // Phía gọi chủ động restartIce để tránh SDP glare (tối đa 1 lần / 5s)
+            // Phía gọi chủ động lấy TURN mới và restartIce để tránh SDP glare (tối đa 1 lần / 5s)
             if (
               cid &&
               direction === 'outgoing' &&
               Date.now() - lastIceRestartAt > 5000
             ) {
               lastIceRestartAt = Date.now();
-              webrtcService.restartIce().then((offer) => {
-                if (offer && get().callId === cid) {
-                  getSocket()?.emit('call:offer', { callId: cid, sdp: offer });
-                }
-              });
+              triggerIceRestartWithFreshTurn(cid);
             }
           }
         },
@@ -544,6 +605,7 @@ export const useCallStore = create<CallStoreState>((set, get) => ({
   },
 
   resetCall: () => {
+    stopAudioSession();
     webrtcService.cleanup();
     set({ ...INITIAL_CALL_STATE });
   },

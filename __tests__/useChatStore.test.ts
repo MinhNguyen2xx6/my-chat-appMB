@@ -1,3 +1,4 @@
+import { isAuthError } from '../src/services/api/client';
 import { useAuthStore } from '../src/store/useAuthStore';
 import { useChatStore } from '../src/store/useChatStore';
 import * as convApi from '../src/services/api/conversations';
@@ -33,6 +34,7 @@ jest.mock('../src/services/socket', () => ({
 jest.mock('../src/services/api/conversations', () => ({
   sendTextMessage: jest.fn(),
   getMessages: jest.fn(),
+  getMessagesAfter: jest.fn(),
   markConversationAsRead: jest.fn().mockResolvedValue({ data: {} }),
   updateConversationPreferences: jest.fn().mockResolvedValue({ data: {} }),
   editMessage: jest.fn(),
@@ -223,5 +225,59 @@ describe('useChatStore core messaging logic', () => {
     expect(recalled.isRecalled).toBe(true);
     expect(recalled.content).toBe('Tin nhắn đã được thu hồi');
     expect(recalled.reactions).toEqual([]);
+  });
+
+  test('syncMessagesDelta merges new messages without overwriting existing ones', async () => {
+    useChatStore.setState({
+      messagesByConversation: {
+        conv_1: [
+          {
+            id: 'm1',
+            conversationId: 'conv_1',
+            senderId: 'user_alice',
+            senderName: 'Alice',
+            type: 'text',
+            content: 'First',
+            createdAt: 1000,
+            status: 'seen',
+          },
+        ],
+      },
+    });
+
+    mockedConvApi.getMessagesAfter.mockResolvedValueOnce({
+      data: {
+        messages: [
+          {
+            _id: 'm2',
+            conversation: 'conv_1',
+            sender: 'user_alice',
+            type: 'text',
+            text: 'Second',
+            createdAt: new Date(2000).toISOString(),
+          },
+        ],
+        hasGap: false,
+      },
+    } as any);
+
+    await useChatStore.getState().syncMessagesDelta('conv_1');
+
+    expect(mockedConvApi.getMessagesAfter).toHaveBeenCalledWith('conv_1', 'm1', 50);
+    const list = useChatStore.getState().messagesByConversation.conv_1;
+    expect(list.map((m) => m.id)).toEqual(['m1', 'm2']);
+  });
+
+  test('isAuthError distinguishes 401/revoked from business 403', () => {
+    const mkAxiosErr = (status: number, code?: string) => ({
+      isAxiosError: true,
+      response: { status, data: code ? { code } : {} },
+    });
+
+    expect(isAuthError(mkAxiosErr(401))).toBe(true);
+    expect(isAuthError(mkAxiosErr(403))).toBe(false);
+    expect(isAuthError(mkAxiosErr(403, 'SESSION_REVOKED'))).toBe(true);
+    expect(isAuthError(new Error('no refresh token'))).toBe(true);
+    expect(isAuthError(new Error('Network Error'))).toBe(false);
   });
 });

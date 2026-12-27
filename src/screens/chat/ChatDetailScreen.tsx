@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  FlatList,
   Image,
   Modal,
   NativeScrollEvent,
@@ -15,6 +14,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { FlashList, type FlashListRef } from '@shopify/flash-list';
 import { RouteProp, useNavigation, useRoute } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -84,7 +84,7 @@ export default function ChatDetailScreen() {
   const myUserId = useAuthStore((s) => s.user?._id);
   const isSessionReady = useAuthStore((s) => s.isSessionReady);
 
-  const listRef = useRef<FlatList<Message>>(null);
+  const listRef = useRef<FlashListRef<Message>>(null);
   const isNearBottomRef = useRef(true);
   const hasInitialScrolledRef = useRef(false);
   const prevLastMsgIdRef = useRef<string | null>(null);
@@ -665,7 +665,7 @@ export default function ChatDetailScreen() {
 
       {/* Body + Input (Android windowSoftInputMode="adjustResize" tự co layout) */}
       <View style={styles.flex}>
-        <FlatList
+        <FlashList
           ref={listRef}
           data={messages}
           keyExtractor={(item) => item.id}

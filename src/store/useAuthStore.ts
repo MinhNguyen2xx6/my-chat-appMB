@@ -18,8 +18,6 @@ import {
 } from '../utils/storage';
 import {
   clearAllCache,
-  clearCachedChatData,
-  clearCachedUser,
   enableCacheEncryption,
   getCachedUser,
   saveCachedUser,
@@ -183,12 +181,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   signOut: async () => {
-    const prevUserId = get().user?._id;
     await unregisterFcmOnSignOut();
     disconnectSocket();
     await authApi.signOut();
-    clearCachedUser();
-    clearCachedChatData(prevUserId);
+    // Xóa sạch toàn bộ MMKV cache khi đăng xuất để tránh lộ/nhầm dữ liệu giữa các tài khoản
+    clearAllCache();
     useChatStore.getState().reset();
     useBackupStore.getState().reset();
     set({
@@ -226,12 +223,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   changePassword: async (currentPassword, newPassword) => {
     await usersApi.changePassword({ currentPassword, newPassword });
-    // Backend thu hồi toàn bộ phiên sau khi đổi mật khẩu -> đăng xuất cục bộ
-    const prevUserId = get().user?._id;
+    // Backend thu hồi toàn bộ phiên sau khi đổi mật khẩu -> xóa sạch cache & đăng xuất cục bộ
     disconnectSocket();
     await clearTokens();
-    clearCachedUser();
-    clearCachedChatData(prevUserId);
+    clearAllCache();
     useChatStore.getState().reset();
     useBackupStore.getState().reset();
     set({

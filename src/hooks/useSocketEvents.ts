@@ -66,7 +66,6 @@ export const useSocketEvents = () => {
         msg.includes('jwt') ||
         msg.includes('token') ||
         msg.includes('401') ||
-        msg.includes('403') ||
         msg.includes('expired');
 
       if (isUnauthorized && !refreshingOnSocketAuth) {

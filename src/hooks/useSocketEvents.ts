@@ -7,6 +7,7 @@ import {
 } from '../services/socket';
 import { initFcm } from '../services/fcm';
 import { useAuthStore } from '../store/useAuthStore';
+import { useBackupStore } from '../store/useBackupStore';
 import { useCallStore } from '../store/useCallStore';
 import { useChatStore } from '../store/useChatStore';
 import { flushChatCache } from '../utils/cache';
@@ -225,6 +226,20 @@ export const useSocketEvents = () => {
       useCallStore.getState().handleCallEnded(payload);
     };
 
+    // Sự kiện Sao lưu & Khôi phục
+    const onBackupProgress = (payload: any) => {
+      useBackupStore.getState().handleBackupProgress(payload);
+    };
+    const onBackupCompleted = (payload: any) => {
+      useBackupStore.getState().handleBackupCompleted(payload);
+    };
+    const onBackupFailed = (payload: any) => {
+      useBackupStore.getState().handleBackupFailed(payload);
+    };
+    const onBackupCancelled = (payload: any) => {
+      useBackupStore.getState().handleBackupCancelled(payload);
+    };
+
     socket.on('connect', onConnect);
     socket.on('connect_error', onConnectError);
     socket.on('message:new', onNewMessage);
@@ -250,6 +265,10 @@ export const useSocketEvents = () => {
     socket.on('call:peer_reconnected', onCallPeerReconnected);
     socket.on('call:ended', onCallEnded);
     socket.on('call:answered_elsewhere', onCallEnded);
+    socket.on('backup:progress', onBackupProgress);
+    socket.on('backup:completed', onBackupCompleted);
+    socket.on('backup:failed', onBackupFailed);
+    socket.on('backup:cancelled', onBackupCancelled);
 
     return () => {
       socket.off('connect', onConnect);
@@ -277,6 +296,10 @@ export const useSocketEvents = () => {
       socket.off('call:peer_reconnected', onCallPeerReconnected);
       socket.off('call:ended', onCallEnded);
       socket.off('call:answered_elsewhere', onCallEnded);
+      socket.off('backup:progress', onBackupProgress);
+      socket.off('backup:completed', onBackupCompleted);
+      socket.off('backup:failed', onBackupFailed);
+      socket.off('backup:cancelled', onBackupCancelled);
     };
   }, [userId, isSessionReady, handleIncomingMessage, handlePresenceUpdate]);
 

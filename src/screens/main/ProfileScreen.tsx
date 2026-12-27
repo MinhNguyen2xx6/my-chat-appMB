@@ -23,7 +23,12 @@ const SETTINGS_ITEMS: Array<{
   icon: string;
   title: string;
   subtitle: string;
-  route?: 'EditProfile' | 'AccountSecurity' | 'BlockedUsers' | 'CallHistory';
+  route?:
+    | 'EditProfile'
+    | 'AccountSecurity'
+    | 'BlockedUsers'
+    | 'CallHistory'
+    | 'BackupRestore';
   inDev?: boolean;
 }> = [
   {
@@ -55,11 +60,11 @@ const SETTINGS_ITEMS: Array<{
     route: 'BlockedUsers',
   },
   {
-    id: 'cloud',
+    id: 'backup',
     icon: '☁️',
-    title: 'Cloud của tôi',
-    subtitle: 'Lưu trữ tin nhắn và tệp quan trọng',
-    inDev: true,
+    title: 'Sao lưu & Khôi phục',
+    subtitle: 'Google Drive & tệp cục bộ (.mcbackup)',
+    route: 'BackupRestore',
   },
   {
     id: 'storage',

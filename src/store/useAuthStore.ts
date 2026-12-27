@@ -9,6 +9,7 @@ import * as authApi from '../services/api/auth';
 import * as usersApi from '../services/api/users';
 import { unregisterFcmOnSignOut } from '../services/fcm';
 import { disconnectSocket } from '../services/socket';
+import { useBackupStore } from './useBackupStore';
 import { useChatStore } from './useChatStore';
 import { getRefreshToken, clearTokens } from '../utils/storage';
 import {
@@ -179,6 +180,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     clearCachedUser();
     clearCachedChatData(prevUserId);
     useChatStore.getState().reset();
+    useBackupStore.getState().reset();
     set({
       user: null,
       isSessionReady: false,
@@ -221,6 +223,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     clearCachedUser();
     clearCachedChatData(prevUserId);
     useChatStore.getState().reset();
+    useBackupStore.getState().reset();
     set({
       user: null,
       isSessionReady: false,

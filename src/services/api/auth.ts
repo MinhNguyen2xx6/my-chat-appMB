@@ -58,3 +58,10 @@ export const signOut = async () => {
     await clearTokens();
   }
 };
+
+// Lấy danh sách phiên đăng nhập (thiết bị đang hoạt động)
+export const getSessions = () => api.get('/auth/sessions');
+
+// Thu hồi một phiên đăng nhập từ xa
+export const revokeSession = (sessionId: string) =>
+  api.delete(`/auth/sessions/${sessionId}`);

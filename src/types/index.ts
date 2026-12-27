@@ -128,6 +128,27 @@ export interface TimelinePost {
   commentsCount: number;
 }
 
+export interface DeviceSession {
+  _id: string;
+  id?: string;
+  userAgent?: string;
+  deviceName?: string;
+  ip?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  expiresAt?: string;
+  isCurrent?: boolean;
+}
+
+export interface BlockedUser {
+  _id: string;
+  id?: string;
+  displayName?: string;
+  username?: string;
+  avatarUrl?: string;
+  blockedAt?: string;
+}
+
 export type MainStackParamList = {
   MainShell: undefined;
   ChatDetail: { conversationId: string };
@@ -137,4 +158,7 @@ export type MainStackParamList = {
   CreateGroup: undefined;
   IncomingCall: undefined;
   VideoCall: undefined;
+  EditProfile: undefined;
+  AccountSecurity: undefined;
+  BlockedUsers: undefined;
 };

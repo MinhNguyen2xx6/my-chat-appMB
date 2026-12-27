@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import * as convApi from '../services/api/conversations';
 import * as friendApi from '../services/api/friends';
+import * as usersApi from '../services/api/users';
 import { useAuthStore } from './useAuthStore';
 import { formatConversationTime } from '../utils/formatDate';
 import { resolveMediaUrl } from '../utils/url';
@@ -190,6 +191,8 @@ interface ChatStoreState {
   clearConversationHistory: (id: string) => Promise<void>;
   leaveGroup: (id: string) => Promise<void>;
   toggleBlockConversation: (id: string) => void;
+  blockUser: (userId: string, conversationId?: string) => Promise<void>;
+  unblockUser: (userId: string, conversationId?: string) => Promise<void>;
   getOrCreateDirectConversation: (friend: Friend) => Promise<string>;
 
   // Group actions
@@ -990,6 +993,32 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
         c.id === id ? { ...c, isBlocked: !c.isBlocked } : c,
       ),
     })),
+
+  blockUser: async (userId: string, conversationId?: string) => {
+    await usersApi.blockUser(userId);
+    set((state) => ({
+      // Backend tự hủy kết bạn khi chặn -> cập nhật danh sách bạn bè & hội thoại
+      friends: state.friends.filter((f) => f.id !== userId),
+      conversations: state.conversations.map((c) => {
+        const matches =
+          (conversationId && c.id === conversationId) ||
+          (!c.isGroup && c.members.some((m) => m.id === userId));
+        return matches ? { ...c, isBlocked: true } : c;
+      }),
+    }));
+  },
+
+  unblockUser: async (userId: string, conversationId?: string) => {
+    await usersApi.unblockUser(userId);
+    set((state) => ({
+      conversations: state.conversations.map((c) => {
+        const matches =
+          (conversationId && c.id === conversationId) ||
+          (!c.isGroup && c.members.some((m) => m.id === userId));
+        return matches ? { ...c, isBlocked: false } : c;
+      }),
+    }));
+  },
 
   getOrCreateDirectConversation: async (friend) => {
     try {

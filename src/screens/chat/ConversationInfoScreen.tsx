@@ -51,6 +51,8 @@ export default function ConversationInfoScreen() {
     leaveGroup,
     clearConversationHistory,
     removeFriend,
+    blockUser,
+    unblockUser,
     updateGroup,
     updateGroupAvatar,
     addGroupMembers,
@@ -711,15 +713,78 @@ export default function ConversationInfoScreen() {
               <Text style={styles.dangerText}>Rời nhóm</Text>
             </TouchableOpacity>
           ) : (
-            matchedFriend?.friendshipId && (
-              <TouchableOpacity
-                style={styles.dangerRow}
-                onPress={handleRemoveFriend}
-              >
-                <Text style={styles.dangerIcon}>💔</Text>
-                <Text style={styles.dangerText}>Hủy kết bạn</Text>
-              </TouchableOpacity>
-            )
+            <>
+              {matchedFriend?.friendshipId && (
+                <TouchableOpacity
+                  style={[styles.dangerRow, styles.rowDivider]}
+                  onPress={handleRemoveFriend}
+                >
+                  <Text style={styles.dangerIcon}>💔</Text>
+                  <Text style={styles.dangerText}>Hủy kết bạn</Text>
+                </TouchableOpacity>
+              )}
+              {conversation.members[0]?.id ? (
+                <TouchableOpacity
+                  style={styles.dangerRow}
+                  onPress={() => {
+                    const peerId = conversation.members[0].id;
+                    if (conversation.isBlocked) {
+                      Alert.alert(
+                        'Bỏ chặn người dùng',
+                        `Bạn có chắc muốn bỏ chặn "${conversation.name}"?`,
+                        [
+                          { text: 'Hủy', style: 'cancel' },
+                          {
+                            text: 'Bỏ chặn',
+                            onPress: async () => {
+                              try {
+                                await unblockUser(peerId, conversation.id);
+                              } catch (err: any) {
+                                Alert.alert(
+                                  'Lỗi',
+                                  err?.response?.data?.message ||
+                                    'Không thể bỏ chặn người dùng.',
+                                );
+                              }
+                            },
+                          },
+                        ],
+                      );
+                    } else {
+                      Alert.alert(
+                        'Chặn người dùng',
+                        `Chặn "${conversation.name}" sẽ tự động hủy kết bạn và ngăn gửi tin nhắn hoặc gọi điện giữa hai người. Bạn muốn tiếp tục?`,
+                        [
+                          { text: 'Hủy', style: 'cancel' },
+                          {
+                            text: 'Chặn',
+                            style: 'destructive',
+                            onPress: async () => {
+                              try {
+                                await blockUser(peerId, conversation.id);
+                              } catch (err: any) {
+                                Alert.alert(
+                                  'Lỗi',
+                                  err?.response?.data?.message ||
+                                    'Không thể chặn người dùng.',
+                                );
+                              }
+                            },
+                          },
+                        ],
+                      );
+                    }
+                  }}
+                >
+                  <Text style={styles.dangerIcon}>🚫</Text>
+                  <Text style={styles.dangerText}>
+                    {conversation.isBlocked
+                      ? 'Bỏ chặn người dùng'
+                      : 'Chặn người dùng'}
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
+            </>
           )}
         </View>
       </ScrollView>

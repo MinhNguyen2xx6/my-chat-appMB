@@ -9,6 +9,9 @@ import AddFriendScreen from '../screens/friends/AddFriendScreen';
 import CreateGroupScreen from '../screens/friends/CreateGroupScreen';
 import FriendRequestsScreen from '../screens/friends/FriendRequestsScreen';
 import MainShellScreen from '../screens/main/MainShellScreen';
+import AccountSecurityScreen from '../screens/profile/AccountSecurityScreen';
+import BlockedUsersScreen from '../screens/profile/BlockedUsersScreen';
+import EditProfileScreen from '../screens/profile/EditProfileScreen';
 import { useCallStore } from '../store/useCallStore';
 import { MainStackParamList } from '../types';
 
@@ -32,6 +35,12 @@ export default function MainNavigator() {
         <Stack.Screen name="FriendRequests" component={FriendRequestsScreen} />
         <Stack.Screen name="AddFriend" component={AddFriendScreen} />
         <Stack.Screen name="CreateGroup" component={CreateGroupScreen} />
+        <Stack.Screen name="EditProfile" component={EditProfileScreen} />
+        <Stack.Screen
+          name="AccountSecurity"
+          component={AccountSecurityScreen}
+        />
+        <Stack.Screen name="BlockedUsers" component={BlockedUsersScreen} />
       </Stack.Navigator>
 
       {/* Global 1-1 Audio/Video Call Overlay */}

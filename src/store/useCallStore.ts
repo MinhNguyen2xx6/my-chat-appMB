@@ -1,6 +1,7 @@
 import { Alert } from 'react-native';
 import { create } from 'zustand';
 import { MediaStream } from 'react-native-webrtc';
+import * as callsApi from '../services/api/calls';
 import { getSocket } from '../services/socket';
 import { webrtcService } from '../services/webrtc';
 import { requestCallPermissions } from '../utils/permissions';
@@ -60,6 +61,10 @@ interface CallStoreState {
     micEnabled: boolean;
     camEnabled: boolean;
   }) => void;
+  handlePeerDisconnected: (payload?: { callId?: string }) => void;
+  handlePeerReconnected: (payload?: { callId?: string }) => void;
+  checkPendingCall: () => Promise<void>;
+  resumeCallIfActive: () => void;
   handleCallEnded: (payload?: { callId?: string; reason?: string }) => void;
   resetCall: () => void;
 }
@@ -441,6 +446,59 @@ export const useCallStore = create<CallStoreState>((set, get) => ({
       peerCamEnabled: Boolean(camEnabled),
       mediaType: camEnabled ? 'video' : s.mediaType,
     }));
+  },
+
+  handlePeerDisconnected: (payload) => {
+    const currentId = get().callId;
+    if (payload?.callId && currentId && String(payload.callId) !== currentId) {
+      return;
+    }
+    if (get().status !== 'idle') {
+      set({
+        statusMessage: 'Đối phương đang mất kết nối, chờ kết nối lại...',
+      });
+    }
+  },
+
+  handlePeerReconnected: (payload) => {
+    const currentId = get().callId;
+    if (payload?.callId && currentId && String(payload.callId) !== currentId) {
+      return;
+    }
+    if (get().status === 'connected') {
+      set({ statusMessage: '' });
+    }
+  },
+
+  checkPendingCall: async () => {
+    if (get().status !== 'idle') return;
+    try {
+      const { data } = await callsApi.getPendingCall();
+      const pending = data?.call ?? data?.pendingCall;
+      if (pending?.callId || pending?._id) {
+        get().receiveIncomingCall({
+          ...pending,
+          callId: String(pending.callId || pending._id),
+        });
+      }
+    } catch (err) {
+      if (__DEV__) {
+        console.warn('[call] Lỗi checkPendingCall:', err);
+      }
+    }
+  },
+
+  resumeCallIfActive: () => {
+    const { status, callId } = get();
+    const socket = getSocket();
+    if (status === 'idle' || !callId || !socket?.connected) {
+      return;
+    }
+    socket.emit('call:resume', { callId }, (ack: any) => {
+      if (ack && ack.ok === false) {
+        get().resetCall();
+      }
+    });
   },
 
   handleCallEnded: (payload) => {

@@ -178,6 +178,22 @@ export interface BlockedUser {
   blockedAt?: string;
 }
 
+export interface CallHistoryItem {
+  id: string;
+  conversationId: string;
+  mediaType: 'audio' | 'video';
+  status: 'ended' | 'missed' | 'rejected' | 'cancelled' | 'busy' | 'ringing';
+  direction: 'outgoing' | 'incoming';
+  durationSec: number;
+  createdAt: number;
+  peer: {
+    id: string;
+    name: string;
+    username?: string;
+    avatarUrl?: string;
+  };
+}
+
 export type MainStackParamList = {
   MainShell: undefined;
   ChatDetail: { conversationId: string };
@@ -187,6 +203,7 @@ export type MainStackParamList = {
   CreateGroup: undefined;
   IncomingCall: undefined;
   VideoCall: undefined;
+  CallHistory: undefined;
   EditProfile: undefined;
   AccountSecurity: undefined;
   BlockedUsers: undefined;

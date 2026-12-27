@@ -5,6 +5,7 @@ import {
   disconnectSocket,
   refreshSocketAuth,
 } from '../services/socket';
+import { initFcm } from '../services/fcm';
 import { useAuthStore } from '../store/useAuthStore';
 import { useCallStore } from '../store/useCallStore';
 import { useChatStore } from '../store/useChatStore';
@@ -37,8 +38,10 @@ export const useSocketEvents = () => {
 
     const onConnect = () => {
       useAuthStore.setState({ isOffline: false });
-      // Khi có mạng / socket kết nối lại -> đồng bộ hội thoại & tin nhắn bị lỡ
+      // Khi có mạng / socket kết nối lại -> đồng bộ hội thoại, khôi phục cuộc gọi & kiểm tra cuộc gọi chờ
       useChatStore.getState().syncAll();
+      useCallStore.getState().resumeCallIfActive();
+      useCallStore.getState().checkPendingCall();
     };
 
     const onConnectError = () => {
@@ -212,6 +215,12 @@ export const useSocketEvents = () => {
     const onCallMediaState = (payload: any) => {
       useCallStore.getState().handlePeerMediaState(payload);
     };
+    const onCallPeerDisconnected = (payload: any) => {
+      useCallStore.getState().handlePeerDisconnected(payload);
+    };
+    const onCallPeerReconnected = (payload: any) => {
+      useCallStore.getState().handlePeerReconnected(payload);
+    };
     const onCallEnded = (payload: any) => {
       useCallStore.getState().handleCallEnded(payload);
     };
@@ -237,6 +246,8 @@ export const useSocketEvents = () => {
     socket.on('call:answer', onCallAnswer);
     socket.on('call:ice-candidate', onCallIceCandidate);
     socket.on('call:media_state', onCallMediaState);
+    socket.on('call:peer_disconnected', onCallPeerDisconnected);
+    socket.on('call:peer_reconnected', onCallPeerReconnected);
     socket.on('call:ended', onCallEnded);
     socket.on('call:answered_elsewhere', onCallEnded);
 
@@ -262,10 +273,23 @@ export const useSocketEvents = () => {
       socket.off('call:answer', onCallAnswer);
       socket.off('call:ice-candidate', onCallIceCandidate);
       socket.off('call:media_state', onCallMediaState);
+      socket.off('call:peer_disconnected', onCallPeerDisconnected);
+      socket.off('call:peer_reconnected', onCallPeerReconnected);
       socket.off('call:ended', onCallEnded);
       socket.off('call:answered_elsewhere', onCallEnded);
     };
   }, [userId, isSessionReady, handleIncomingMessage, handlePresenceUpdate]);
+
+  // 1b. Đăng ký FCM token & lắng nghe push đánh thức cuộc gọi đến
+  useEffect(() => {
+    if (!userId || !isSessionReady) {
+      return;
+    }
+    const cleanupFcm = initFcm(() => {
+      useCallStore.getState().checkPendingCall();
+    });
+    return cleanupFcm;
+  }, [userId, isSessionReady]);
 
   // 2. Xử lý vòng đời ứng dụng: ghi cache ngay khi ẩn app, đồng bộ lại khi quay lại foreground
   useEffect(() => {
@@ -284,6 +308,7 @@ export const useSocketEvents = () => {
         } else {
           refreshSocketAuth();
           useChatStore.getState().syncAll();
+          useCallStore.getState().checkPendingCall();
         }
       }
       prevState = nextState;

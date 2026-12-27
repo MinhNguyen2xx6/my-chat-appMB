@@ -15,6 +15,7 @@ import Avatar from '../../components/common/Avatar';
 import Badge from '../../components/common/Badge';
 import HeaderSearchBar from '../../components/common/HeaderSearchBar';
 import { Theme } from '../../config/theme';
+import { useCallStore } from '../../store/useCallStore';
 import { useChatStore } from '../../store/useChatStore';
 import { Friend, MainStackParamList } from '../../types';
 
@@ -312,13 +313,21 @@ export default function FriendsScreen() {
 
               <TouchableOpacity
                 style={styles.callIconBtn}
-                onPress={() =>
-                  Alert.alert(
-                    'Đang phát triển',
-                    'Tính năng gọi thoại hiện đang được phát triển và sẽ sớm ra mắt.',
-                  )
-                }
-                accessibilityLabel="Gọi thoại (Đang phát triển)"
+                onPress={async () => {
+                  const convId = await getOrCreateDirectConversation(item);
+                  if (convId) {
+                    useCallStore.getState().startCall({
+                      conversationId: convId,
+                      mediaType: 'audio',
+                      peer: {
+                        id: item.id,
+                        name: item.name,
+                        avatarUrl: item.avatarUrl,
+                      },
+                    });
+                  }
+                }}
+                accessibilityLabel="Gọi thoại 1-1"
               >
                 <Text style={styles.callIconText}>📞</Text>
               </TouchableOpacity>

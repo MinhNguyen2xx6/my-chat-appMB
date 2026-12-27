@@ -23,7 +23,7 @@ const SETTINGS_ITEMS: Array<{
   icon: string;
   title: string;
   subtitle: string;
-  route?: 'EditProfile' | 'AccountSecurity' | 'BlockedUsers';
+  route?: 'EditProfile' | 'AccountSecurity' | 'BlockedUsers' | 'CallHistory';
   inDev?: boolean;
 }> = [
   {
@@ -32,6 +32,13 @@ const SETTINGS_ITEMS: Array<{
     title: 'Chỉnh sửa hồ sơ',
     subtitle: 'Ảnh đại diện, tên hiển thị, giới thiệu, SĐT',
     route: 'EditProfile',
+  },
+  {
+    id: 'calls',
+    icon: '📞',
+    title: 'Lịch sử cuộc gọi',
+    subtitle: 'Xem lại các cuộc gọi thoại & video 1-1',
+    route: 'CallHistory',
   },
   {
     id: 'security',

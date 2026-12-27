@@ -52,6 +52,91 @@ export const useSocketEvents = () => {
       }
     };
 
+    const onTyping = (data: {
+      conversationId?: string;
+      userId?: string;
+      isTyping?: boolean;
+      displayName?: string;
+    }) => {
+      if (data?.conversationId && data?.userId) {
+        useChatStore
+          .getState()
+          .handleTypingEvent(
+            String(data.conversationId),
+            String(data.userId),
+            Boolean(data.isTyping),
+            data.displayName,
+          );
+      }
+    };
+
+    const onMessageSeen = (data: {
+      conversationId?: string;
+      userId?: string;
+      readerId?: string;
+    }) => {
+      if (data?.conversationId) {
+        useChatStore
+          .getState()
+          .handleMessageSeen(
+            String(data.conversationId),
+            data.userId || data.readerId
+              ? String(data.userId || data.readerId)
+              : undefined,
+          );
+      }
+    };
+
+    const onMessageUpdated = (data: {
+      conversationId?: string;
+      message?: any;
+    }) => {
+      const convId = data?.conversationId || data?.message?.conversation;
+      if (convId && data?.message) {
+        useChatStore
+          .getState()
+          .handleMessageUpdated(String(convId), data.message);
+      }
+    };
+
+    const onMessageRecalled = (data: {
+      conversationId?: string;
+      messageId?: string;
+      message?: any;
+    }) => {
+      const convId = data?.conversationId || data?.message?.conversation;
+      const msgId = data?.messageId || data?.message?._id || data?.message?.id;
+      if (convId && msgId) {
+        useChatStore
+          .getState()
+          .handleMessageRecalled(String(convId), String(msgId));
+      }
+    };
+
+    const onMessageReaction = (data: {
+      conversationId?: string;
+      messageId?: string;
+      reactions?: any;
+      message?: any;
+    }) => {
+      const convId = data?.conversationId || data?.message?.conversation;
+      const msgId = data?.messageId || data?.message?._id || data?.message?.id;
+      const reactions = data?.reactions ?? data?.message?.reactions;
+      if (convId && msgId && reactions !== undefined) {
+        useChatStore
+          .getState()
+          .handleMessageReaction(String(convId), String(msgId), reactions);
+      }
+    };
+
+    const onConvDeleted = (data: { conversationId?: string }) => {
+      if (data?.conversationId) {
+        useChatStore
+          .getState()
+          .removeConversationFromSocket(String(data.conversationId));
+      }
+    };
+
     // Lắng nghe cập nhật trạng thái online/offline
     const onPresenceUpdate = (data: {
       userId: string;
@@ -134,9 +219,15 @@ export const useSocketEvents = () => {
     socket.on('connect', onConnect);
     socket.on('connect_error', onConnectError);
     socket.on('message:new', onNewMessage);
+    socket.on('typing', onTyping);
+    socket.on('message:seen', onMessageSeen);
+    socket.on('message:updated', onMessageUpdated);
+    socket.on('message:recalled', onMessageRecalled);
+    socket.on('message:reaction', onMessageReaction);
     socket.on('presence:update', onPresenceUpdate);
     socket.on('conversation:created', onConvCreated);
     socket.on('conversation:updated', onConvUpdated);
+    socket.on('conversation:deleted', onConvDeleted);
     socket.on('conversation:member_added', onConvMemberAdded);
     socket.on('conversation:member_removed', onConvMemberRemoved);
     socket.on('conversation:member_left', onConvMemberLeft);
@@ -153,9 +244,15 @@ export const useSocketEvents = () => {
       socket.off('connect', onConnect);
       socket.off('connect_error', onConnectError);
       socket.off('message:new', onNewMessage);
+      socket.off('typing', onTyping);
+      socket.off('message:seen', onMessageSeen);
+      socket.off('message:updated', onMessageUpdated);
+      socket.off('message:recalled', onMessageRecalled);
+      socket.off('message:reaction', onMessageReaction);
       socket.off('presence:update', onPresenceUpdate);
       socket.off('conversation:created', onConvCreated);
       socket.off('conversation:updated', onConvUpdated);
+      socket.off('conversation:deleted', onConvDeleted);
       socket.off('conversation:member_added', onConvMemberAdded);
       socket.off('conversation:member_removed', onConvMemberRemoved);
       socket.off('conversation:member_left', onConvMemberLeft);

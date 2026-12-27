@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Keyboard,
@@ -11,10 +11,17 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Theme } from '../../config/theme';
+import { Message } from '../../types';
 
 interface ChatInputProps {
   disabled?: boolean;
   disabledText?: string;
+  replyingTo?: Message | null;
+  onCancelReply?: () => void;
+  editingMessage?: Message | null;
+  onCancelEdit?: () => void;
+  onSaveEdit?: (messageId: string, newText: string) => void;
+  onTypingChange?: (isTyping: boolean) => void;
   onSendText: (text: string) => void;
   onSendSticker: (emoji: string, label: string) => void;
   onSendImage: () => void;
@@ -45,6 +52,12 @@ type DrawerMode = 'none' | 'emoji' | 'attach';
 export default function ChatInput({
   disabled = false,
   disabledText,
+  replyingTo,
+  onCancelReply,
+  editingMessage,
+  onCancelEdit,
+  onSaveEdit,
+  onTypingChange,
   onSendText,
   onSendSticker,
   onSendImage,
@@ -56,6 +69,58 @@ export default function ChatInput({
   const [text, setText] = useState('');
   const [drawer, setDrawer] = useState<DrawerMode>('none');
   const [emojiTab, setEmojiTab] = useState<'emoji' | 'sticker'>('emoji');
+  const isTypingRef = useRef(false);
+  const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (editingMessage) {
+      setText(editingMessage.content);
+    }
+  }, [editingMessage]);
+
+  useEffect(() => {
+    return () => {
+      if (typingTimerRef.current) {
+        clearTimeout(typingTimerRef.current);
+      }
+      if (isTypingRef.current) {
+        isTypingRef.current = false;
+        onTypingChange?.(false);
+      }
+    };
+  }, [onTypingChange]);
+
+  const stopTypingNow = () => {
+    if (typingTimerRef.current) {
+      clearTimeout(typingTimerRef.current);
+      typingTimerRef.current = null;
+    }
+    if (isTypingRef.current) {
+      isTypingRef.current = false;
+      onTypingChange?.(false);
+    }
+  };
+
+  const handleChangeText = (value: string) => {
+    setText(value);
+    if (!onTypingChange) return;
+    if (value.trim().length > 0) {
+      if (!isTypingRef.current) {
+        isTypingRef.current = true;
+        onTypingChange(true);
+      }
+      if (typingTimerRef.current) {
+        clearTimeout(typingTimerRef.current);
+      }
+      typingTimerRef.current = setTimeout(() => {
+        isTypingRef.current = false;
+        typingTimerRef.current = null;
+        onTypingChange(false);
+      }, 2500);
+    } else {
+      stopTypingNow();
+    }
+  };
 
   const showComingSoon = (featureName: string) => {
     Alert.alert(
@@ -77,6 +142,12 @@ export default function ChatInput({
   const handleSend = () => {
     const trimmed = text.trim();
     if (!trimmed) {
+      return;
+    }
+    stopTypingNow();
+    if (editingMessage && onSaveEdit) {
+      onSaveEdit(editingMessage.id, trimmed);
+      setText('');
       return;
     }
     onSendText(trimmed);
@@ -114,6 +185,36 @@ export default function ChatInput({
         { paddingBottom: Math.max(insets.bottom, 8) },
       ]}
     >
+      {(editingMessage || replyingTo) && (
+        <View style={styles.contextBanner}>
+          <View style={styles.contextAccent} />
+          <View style={styles.contextBody}>
+            <Text style={styles.contextTitle} numberOfLines={1}>
+              {editingMessage
+                ? 'Đang chỉnh sửa tin nhắn'
+                : `Đang trả lời ${replyingTo?.senderName || 'tin nhắn'}`}
+            </Text>
+            <Text style={styles.contextPreview} numberOfLines={1}>
+              {editingMessage ? editingMessage.content : replyingTo?.content}
+            </Text>
+          </View>
+          <TouchableOpacity
+            style={styles.contextClose}
+            onPress={() => {
+              if (editingMessage) {
+                setText('');
+                onCancelEdit?.();
+              } else {
+                onCancelReply?.();
+              }
+            }}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          >
+            <Text style={styles.contextCloseText}>✕</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
       <View style={styles.inputBar}>
         <TouchableOpacity
           style={[
@@ -130,12 +231,13 @@ export default function ChatInput({
           <TextInput
             style={styles.textInput}
             value={text}
-            onChangeText={setText}
+            onChangeText={handleChangeText}
             onFocus={() => setDrawer('none')}
-            placeholder="Tin nhắn..."
+            onBlur={stopTypingNow}
+            placeholder={editingMessage ? 'Sửa tin nhắn...' : 'Tin nhắn...'}
             placeholderTextColor={Theme.colors.textMuted}
             multiline
-            maxLength={1000}
+            maxLength={2000}
           />
         </View>
 
@@ -310,6 +412,46 @@ const styles = StyleSheet.create({
     backgroundColor: Theme.colors.surface,
     borderTopWidth: 1,
     borderTopColor: Theme.colors.border,
+  },
+  contextBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    backgroundColor: Theme.colors.primaryTint,
+    borderBottomWidth: 1,
+    borderBottomColor: Theme.colors.border,
+    gap: 8,
+  },
+  contextAccent: {
+    width: 3,
+    height: 28,
+    borderRadius: 2,
+    backgroundColor: Theme.colors.primaryDark,
+  },
+  contextBody: {
+    flex: 1,
+  },
+  contextTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: Theme.colors.primaryDark,
+  },
+  contextPreview: {
+    fontSize: 12.5,
+    color: Theme.colors.textSecondary,
+  },
+  contextClose: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  contextCloseText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: Theme.colors.textSecondary,
   },
   disabledBar: {
     backgroundColor: Theme.colors.surfaceAlt,

@@ -17,9 +17,12 @@ import {
   FriendRequest,
   FriendSuggestion,
   Message,
+  MessageReaction,
   MessageType,
   OfficialAccount,
+  ReplyPreview,
   TimelinePost,
+  TypingUser,
 } from '../types';
 
 export const CURRENT_USER_ID = 'me';
@@ -95,6 +98,7 @@ export interface SendMessagePayload {
   voiceDurationSec?: number;
   locationName?: string;
   locationAddress?: string;
+  replyTo?: ReplyPreview;
 }
 
 const formatFileSize = (bytes?: number): string => {
@@ -172,6 +176,7 @@ interface ChatStoreState {
   loadingMoreMessages: Record<string, boolean>;
   hasMoreMessages: Record<string, boolean>;
   nextCursorByConversation: Record<string, string | undefined>;
+  typingByConversation: Record<string, TypingUser[]>;
 
   // Cache & đồng bộ
   hydrateFromCache: (userId: string) => void;
@@ -236,7 +241,36 @@ interface ChatStoreState {
   // Messaging actions
   sendMessage: (payload: SendMessagePayload) => Promise<void>;
   retryMessage: (conversationId: string, messageId: string) => Promise<void>;
+  editMessage: (
+    conversationId: string,
+    messageId: string,
+    text: string,
+  ) => Promise<void>;
+  recallMessage: (conversationId: string, messageId: string) => Promise<void>;
+  toggleMessageReaction: (
+    conversationId: string,
+    messageId: string,
+    emoji: string,
+  ) => Promise<void>;
+  searchMessages: (conversationId: string, query: string) => Promise<Message[]>;
   handleIncomingMessage: (conversationId: string, backendMsg: any) => void;
+  handleTypingEvent: (
+    conversationId: string,
+    userId: string,
+    isTyping: boolean,
+    displayName?: string,
+  ) => void;
+  handleMessageSeen: (
+    conversationId: string,
+    userId?: string,
+  ) => void;
+  handleMessageUpdated: (conversationId: string, backendMsg: any) => void;
+  handleMessageRecalled: (conversationId: string, messageId: string) => void;
+  handleMessageReaction: (
+    conversationId: string,
+    messageId: string,
+    reactions: any,
+  ) => void;
   handlePresenceUpdate: (
     userId: string,
     isOnline: boolean,
@@ -258,6 +292,100 @@ interface ChatStoreState {
   // Reset store (khi logout)
   reset: () => void;
 }
+
+const resolveMutedState = (c: any, existing?: Conversation): boolean => {
+  if (c.mutedUntil !== undefined) {
+    if (!c.mutedUntil) {
+      return false;
+    }
+    const ts = new Date(c.mutedUntil).getTime();
+    return Number.isFinite(ts) && ts > Date.now();
+  }
+  if (typeof c.isMuted === 'boolean') {
+    return c.isMuted;
+  }
+  return existing?.isMuted ?? false;
+};
+
+const normalizeReactions = (raw: any): MessageReaction[] => {
+  if (!raw) {
+    return [];
+  }
+  if (Array.isArray(raw)) {
+    const map = new Map<string, Set<string>>();
+    for (const item of raw) {
+      if (!item || typeof item !== 'object') continue;
+      const emoji = String(item.emoji || '');
+      if (!emoji) continue;
+      const set = map.get(emoji) ?? new Set<string>();
+      if (Array.isArray(item.userIds)) {
+        for (const uid of item.userIds) {
+          if (uid) set.add(String(uid?._id || uid));
+        }
+      } else if (Array.isArray(item.users)) {
+        for (const uid of item.users) {
+          if (uid) set.add(String(uid?._id || uid));
+        }
+      } else if (item.userId || item.user) {
+        const uid = item.userId?._id || item.userId || item.user?._id || item.user;
+        if (uid) set.add(String(uid));
+      }
+      if (set.size > 0) {
+        map.set(emoji, set);
+      }
+    }
+    return Array.from(map.entries()).map(([emoji, users]) => ({
+      emoji,
+      userIds: Array.from(users),
+    }));
+  }
+  if (typeof raw === 'object') {
+    return Object.entries(raw)
+      .map(([emoji, users]) => ({
+        emoji,
+        userIds: Array.isArray(users)
+          ? users.map((u: any) => String(u?._id || u)).filter(Boolean)
+          : [],
+      }))
+      .filter((r) => r.userIds.length > 0);
+  }
+  return [];
+};
+
+const mapReplyPreview = (raw: any): ReplyPreview | undefined => {
+  if (!raw || typeof raw !== 'object') {
+    return undefined;
+  }
+  const id = String(raw._id || raw.id || '');
+  if (!id) {
+    return undefined;
+  }
+  const senderName =
+    raw.senderInfo?.displayName ||
+    raw.senderInfo?.username ||
+    raw.sender?.displayName ||
+    raw.sender?.username ||
+    raw.senderName ||
+    '';
+  const isRecalled = Boolean(raw.isRecalled || raw.recalled || raw.recalledAt);
+  const content = isRecalled
+    ? 'Tin nhắn đã được thu hồi'
+    : raw.text ||
+      raw.content ||
+      (raw.type === 'image'
+        ? '[Hình ảnh]'
+        : raw.type === 'video'
+          ? '[Video]'
+          : raw.type === 'file'
+            ? '[Tệp đính kèm]'
+            : '[Tin nhắn]');
+  return {
+    id,
+    senderName,
+    content,
+    type: raw.type,
+  };
+};
 
 const mapBackendConversation = (
   c: any,
@@ -320,8 +448,11 @@ const mapBackendConversation = (
           ? new Date(c.updatedAt).getTime()
           : existing?.lastMessageTime ?? Date.now(),
       unreadCount: serverUnread ?? existing?.unreadCount ?? 0,
-      isPinned: existing?.isPinned ?? false,
-      isMuted: existing?.isMuted ?? false,
+      isPinned:
+        typeof c.isPinned === 'boolean'
+          ? c.isPinned
+          : existing?.isPinned ?? false,
+      isMuted: resolveMutedState(c, existing),
       isBlocked: existing?.isBlocked,
       isOnline: anyOnline,
       lastActiveText: `${members.length} thành viên`,
@@ -358,8 +489,11 @@ const mapBackendConversation = (
         ? new Date(c.updatedAt).getTime()
         : existing?.lastMessageTime ?? Date.now(),
     unreadCount: serverUnread ?? existing?.unreadCount ?? 0,
-    isPinned: existing?.isPinned ?? false,
-    isMuted: existing?.isMuted ?? false,
+    isPinned:
+      typeof c.isPinned === 'boolean'
+        ? c.isPinned
+        : existing?.isPinned ?? false,
+    isMuted: resolveMutedState(c, existing),
     isBlocked: existing?.isBlocked,
     isOnline,
     lastActiveText,
@@ -397,7 +531,8 @@ const mapBackendMessage = (m: any, currentUserId?: string): Message => {
     mappedType = m.type === 'audio' ? 'voice' : (m.type as MessageType);
   }
 
-  let content = m.text || '';
+  const isRecalled = Boolean(m.isRecalled || m.recalled || m.recalledAt);
+  let content = isRecalled ? 'Tin nhắn đã được thu hồi' : m.text || '';
   if (!content) {
     if (mappedType === 'image') content = '[Hình ảnh]';
     else if (mappedType === 'video') content = att.fileName || '[Video]';
@@ -406,22 +541,41 @@ const mapBackendMessage = (m: any, currentUserId?: string): Message => {
     else if (mappedType === 'call') content = '[Cuộc gọi]';
   }
 
+  const hasSeenByOther =
+    Array.isArray(m.seenBy) &&
+    m.seenBy.some((u: any) => String(u?._id || u) !== senderId);
+  const mappedStatus: Message['status'] =
+    m.status === 'sending' ||
+    m.status === 'sent' ||
+    m.status === 'seen' ||
+    m.status === 'failed'
+      ? m.status
+      : isMe
+        ? hasSeenByOther
+          ? 'seen'
+          : 'sent'
+        : 'seen';
+
   return {
     id: String(m._id),
     conversationId: String(m.conversation),
     senderId,
     senderName,
-    type: mappedType,
+    type: isRecalled ? 'text' : mappedType,
     content,
-    imageUrl,
-    fileUrl: attUrl,
-    fileKey: att.key,
-    mimeType: att.mimeType,
-    fileName: att.fileName,
-    fileSize: formatFileSize(att.size),
-    fileSizeBytes: att.size,
-    fileExt: extractFileExt(att.fileName, att.mimeType),
-    voiceDurationSec: att.duration,
+    imageUrl: isRecalled ? undefined : imageUrl,
+    fileUrl: isRecalled ? undefined : attUrl,
+    fileKey: isRecalled ? undefined : att.key,
+    mimeType: isRecalled ? undefined : att.mimeType,
+    fileName: isRecalled ? undefined : att.fileName,
+    fileSize: isRecalled ? undefined : formatFileSize(att.size),
+    fileSizeBytes: isRecalled ? undefined : att.size,
+    fileExt: isRecalled ? undefined : extractFileExt(att.fileName, att.mimeType),
+    voiceDurationSec: isRecalled ? undefined : att.duration,
+    editedAt: m.editedAt ? new Date(m.editedAt).getTime() : undefined,
+    isRecalled,
+    reactions: normalizeReactions(m.reactions),
+    replyTo: mapReplyPreview(m.replyTo),
     callInfo: m.callInfo
       ? {
           callId: m.callInfo.callId ? String(m.callInfo.callId) : undefined,
@@ -431,7 +585,7 @@ const mapBackendMessage = (m: any, currentUserId?: string): Message => {
         }
       : undefined,
     createdAt: m.createdAt ? new Date(m.createdAt).getTime() : Date.now(),
-    status: 'seen',
+    status: mappedStatus,
   };
 };
 
@@ -494,6 +648,7 @@ const mapBackendSuggestion = (s: any): FriendSuggestion => {
 };
 
 let syncAllPromise: Promise<boolean> | null = null;
+const typingTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const initialCachedUser = getCachedUser();
 const initialChatCache = initialCachedUser
   ? getCachedChatData(initialCachedUser._id)
@@ -520,6 +675,7 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
   loadingMoreMessages: {},
   hasMoreMessages: initialChatCache?.hasMoreMessages ?? {},
   nextCursorByConversation: initialChatCache?.nextCursorByConversation ?? {},
+  typingByConversation: {},
 
   setActiveConversationId: (id) => set({ activeConversationId: id }),
 
@@ -877,32 +1033,66 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
     }
   },
 
-  togglePinConversation: (id) =>
+  togglePinConversation: (id) => {
+    const target = get().conversations.find((c) => c.id === id);
+    if (!target) return;
+    const nextPinned = !target.isPinned;
     set((state) => ({
       conversations: state.conversations.map((c) =>
-        c.id === id ? { ...c, isPinned: !c.isPinned } : c,
+        c.id === id ? { ...c, isPinned: nextPinned } : c,
       ),
-    })),
+    }));
+    if (useAuthStore.getState().isSessionReady) {
+      convApi
+        .updateConversationPreferences(id, { isPinned: nextPinned })
+        .catch((err) => {
+          if (__DEV__) {
+            console.warn('Lỗi đồng bộ ghim hội thoại:', err);
+          }
+        });
+    }
+  },
 
-  toggleMuteConversation: (id) =>
+  toggleMuteConversation: (id) => {
+    const target = get().conversations.find((c) => c.id === id);
+    if (!target) return;
+    const nextMuted = !target.isMuted;
     set((state) => ({
       conversations: state.conversations.map((c) =>
-        c.id === id ? { ...c, isMuted: !c.isMuted } : c,
+        c.id === id ? { ...c, isMuted: nextMuted } : c,
       ),
-    })),
+    }));
+    if (useAuthStore.getState().isSessionReady) {
+      const mutedUntil = nextMuted
+        ? new Date(Date.now() + 100 * 365 * 24 * 60 * 60 * 1000).toISOString()
+        : null;
+      convApi
+        .updateConversationPreferences(id, { mutedUntil })
+        .catch((err) => {
+          if (__DEV__) {
+            console.warn('Lỗi đồng bộ tắt thông báo:', err);
+          }
+        });
+    }
+  },
 
-  markAsRead: (id) =>
-    set((state) => {
-      const target = state.conversations.find((c) => c.id === id);
-      if (!target || target.unreadCount === 0) {
-        return state;
-      }
-      return {
+  markAsRead: (id) => {
+    const target = get().conversations.find((c) => c.id === id);
+    if (target && target.unreadCount > 0) {
+      set((state) => ({
         conversations: state.conversations.map((c) =>
           c.id === id ? { ...c, unreadCount: 0 } : c,
         ),
-      };
-    }),
+      }));
+    }
+    if (useAuthStore.getState().isSessionReady) {
+      convApi.markConversationAsRead(id).catch((err) => {
+        if (__DEV__) {
+          console.warn('Lỗi markConversationAsRead:', err);
+        }
+      });
+    }
+  },
 
   toggleReadStatus: (id) =>
     set((state) => ({
@@ -1242,6 +1432,7 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
       voiceDurationSec: payload.voiceDurationSec,
       locationName: payload.locationName,
       locationAddress: payload.locationAddress,
+      replyTo: payload.replyTo,
     };
 
     const prevConv = get().conversations.find(
@@ -1316,6 +1507,7 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
         const res = await convApi.sendTextMessage(
           payload.conversationId,
           payload.content,
+          payload.replyTo?.id,
         );
         data = res.data;
       }
@@ -1410,6 +1602,249 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
     });
   },
 
+  editMessage: async (conversationId, messageId, text) => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    const { data } = await convApi.editMessage(conversationId, messageId, trimmed);
+    const updatedMsg = data?.message;
+    const editedAt = updatedMsg?.editedAt
+      ? new Date(updatedMsg.editedAt).getTime()
+      : Date.now();
+    set((state) => ({
+      messagesByConversation: {
+        ...state.messagesByConversation,
+        [conversationId]: (
+          state.messagesByConversation[conversationId] ?? []
+        ).map((m) =>
+          m.id === messageId
+            ? { ...m, content: updatedMsg?.text ?? trimmed, editedAt }
+            : m,
+        ),
+      },
+    }));
+  },
+
+  recallMessage: async (conversationId, messageId) => {
+    await convApi.recallMessage(conversationId, messageId);
+    get().handleMessageRecalled(conversationId, messageId);
+  },
+
+  toggleMessageReaction: async (conversationId, messageId, emoji) => {
+    const myId = useAuthStore.getState().user?._id || CURRENT_USER_ID;
+    // Cập nhật lạc quan ở UI
+    set((state) => ({
+      messagesByConversation: {
+        ...state.messagesByConversation,
+        [conversationId]: (
+          state.messagesByConversation[conversationId] ?? []
+        ).map((m) => {
+          if (m.id !== messageId) return m;
+          const prev = m.reactions ?? [];
+          const existing = prev.find((r) => r.emoji === emoji);
+          const alreadyReacted = existing?.userIds.includes(myId) ?? false;
+          // Mỗi user chỉ có 1 reaction hoặc toggle cùng emoji
+          let next: MessageReaction[] = prev
+            .map((r) => ({
+              ...r,
+              userIds: r.userIds.filter((uid) => uid !== myId),
+            }))
+            .filter((r) => r.userIds.length > 0);
+          if (!alreadyReacted) {
+            const targetBucket = next.find((r) => r.emoji === emoji);
+            if (targetBucket) {
+              targetBucket.userIds = [...targetBucket.userIds, myId];
+            } else {
+              next = [...next, { emoji, userIds: [myId] }];
+            }
+          }
+          return { ...m, reactions: next };
+        }),
+      },
+    }));
+
+    try {
+      const { data } = await convApi.toggleMessageReaction(
+        conversationId,
+        messageId,
+        emoji,
+      );
+      const serverReactions = data?.reactions ?? data?.message?.reactions;
+      if (serverReactions) {
+        get().handleMessageReaction(conversationId, messageId, serverReactions);
+      }
+    } catch (err) {
+      if (__DEV__) {
+        console.warn('Lỗi toggleMessageReaction:', err);
+      }
+    }
+  },
+
+  searchMessages: async (conversationId, query) => {
+    const q = query.trim();
+    if (!q) return [];
+    const { data } = await convApi.searchConversationMessages(conversationId, q);
+    const raw = Array.isArray(data?.messages)
+      ? data.messages
+      : Array.isArray(data)
+        ? data
+        : [];
+    const myId = useAuthStore.getState().user?._id;
+    return raw.map((m: any) => mapBackendMessage(m, myId));
+  },
+
+  handleTypingEvent: (conversationId, userId, isTyping, displayName) => {
+    const myId = useAuthStore.getState().user?._id;
+    if (!conversationId || !userId || (myId && String(userId) === String(myId))) {
+      return;
+    }
+    const timerKey = `${conversationId}:${userId}`;
+    const existingTimer = typingTimers.get(timerKey);
+    if (existingTimer) {
+      clearTimeout(existingTimer);
+      typingTimers.delete(timerKey);
+    }
+
+    set((state) => {
+      const current = state.typingByConversation[conversationId] ?? [];
+      const filtered = current.filter((u) => u.userId !== userId);
+      const next = isTyping
+        ? [...filtered, { userId, displayName }]
+        : filtered;
+      return {
+        typingByConversation: {
+          ...state.typingByConversation,
+          [conversationId]: next,
+        },
+      };
+    });
+
+    if (isTyping) {
+      const timeout = setTimeout(() => {
+        typingTimers.delete(timerKey);
+        set((state) => ({
+          typingByConversation: {
+            ...state.typingByConversation,
+            [conversationId]: (
+              state.typingByConversation[conversationId] ?? []
+            ).filter((u) => u.userId !== userId),
+          },
+        }));
+      }, 5000);
+      typingTimers.set(timerKey, timeout);
+    }
+  },
+
+  handleMessageSeen: (conversationId, readerId) => {
+    const myId = useAuthStore.getState().user?._id;
+    if (readerId && myId && String(readerId) === String(myId)) {
+      return;
+    }
+    set((state) => {
+      const list = state.messagesByConversation[conversationId];
+      if (!list || list.length === 0) return state;
+      let changed = false;
+      const updated = list.map((m) => {
+        const isOwn =
+          (myId && m.senderId === String(myId)) ||
+          m.senderId === CURRENT_USER_ID;
+        if (isOwn && m.status === 'sent') {
+          changed = true;
+          return { ...m, status: 'seen' as const };
+        }
+        return m;
+      });
+      if (!changed) return state;
+      return {
+        messagesByConversation: {
+          ...state.messagesByConversation,
+          [conversationId]: updated,
+        },
+      };
+    });
+  },
+
+  handleMessageUpdated: (conversationId, backendMsg) => {
+    const msgId = String(backendMsg?._id || backendMsg?.id || '');
+    if (!msgId) return;
+    const nextText = backendMsg.text ?? backendMsg.content;
+    const editedAt = backendMsg.editedAt
+      ? new Date(backendMsg.editedAt).getTime()
+      : Date.now();
+    set((state) => {
+      const list = state.messagesByConversation[conversationId];
+      if (!list) return state;
+      const updatedList = list.map((m) =>
+        m.id === msgId
+          ? { ...m, content: nextText ?? m.content, editedAt }
+          : m,
+      );
+      const isLast = list[list.length - 1]?.id === msgId;
+      return {
+        messagesByConversation: {
+          ...state.messagesByConversation,
+          [conversationId]: updatedList,
+        },
+        conversations:
+          isLast && nextText
+            ? state.conversations.map((c) =>
+                c.id === conversationId ? { ...c, lastMessageText: nextText } : c,
+              )
+            : state.conversations,
+      };
+    });
+  },
+
+  handleMessageRecalled: (conversationId, messageId) => {
+    if (!messageId) return;
+    set((state) => {
+      const list = state.messagesByConversation[conversationId] ?? [];
+      const isLast = list[list.length - 1]?.id === messageId;
+      const updatedList = list.map((m) =>
+        m.id === messageId
+          ? {
+              ...m,
+              type: 'text' as const,
+              content: 'Tin nhắn đã được thu hồi',
+              isRecalled: true,
+              imageUrl: undefined,
+              fileUrl: undefined,
+              reactions: [],
+            }
+          : m,
+      );
+      return {
+        messagesByConversation: {
+          ...state.messagesByConversation,
+          [conversationId]: updatedList,
+        },
+        conversations: isLast
+          ? state.conversations.map((c) =>
+              c.id === conversationId
+                ? { ...c, lastMessageText: 'Tin nhắn đã được thu hồi' }
+                : c,
+            )
+          : state.conversations,
+      };
+    });
+  },
+
+  handleMessageReaction: (conversationId, messageId, rawReactions) => {
+    if (!messageId) return;
+    const normalized = normalizeReactions(rawReactions);
+    set((state) => {
+      const list = state.messagesByConversation[conversationId];
+      if (!list) return state;
+      return {
+        messagesByConversation: {
+          ...state.messagesByConversation,
+          [conversationId]: list.map((m) =>
+            m.id === messageId ? { ...m, reactions: normalized } : m,
+          ),
+        },
+      };
+    });
+  },
+
   handleIncomingMessage: (conversationId: string, backendMsg: any) => {
     const myId = useAuthStore.getState().user?._id;
     const msg = mapBackendMessage(backendMsg, myId);
@@ -1477,6 +1912,14 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
 
     if (!get().conversations.some((c) => c.id === conversationId)) {
       get().fetchConversations();
+    }
+
+    if (
+      !isFromMe &&
+      get().activeConversationId === conversationId &&
+      useAuthStore.getState().isSessionReady
+    ) {
+      convApi.markConversationAsRead(conversationId).catch(() => {});
     }
   },
 
@@ -1605,6 +2048,10 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
 
   reset: () => {
     cancelPendingChatCache();
+    for (const timer of typingTimers.values()) {
+      clearTimeout(timer);
+    }
+    typingTimers.clear();
     set({
       conversations: [],
       messagesByConversation: {},
@@ -1625,6 +2072,7 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
       loadingMoreMessages: {},
       hasMoreMessages: {},
       nextCursorByConversation: {},
+      typingByConversation: {},
     });
   },
 }));

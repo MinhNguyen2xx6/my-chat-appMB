@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -21,9 +21,11 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { launchImageLibrary } from 'react-native-image-picker';
 import Avatar from '../../components/common/Avatar';
 import { Theme } from '../../config/theme';
+import * as convApi from '../../services/api/conversations';
 import { useAuthStore } from '../../store/useAuthStore';
 import { useChatStore } from '../../store/useChatStore';
 import { MainStackParamList, Member, Message } from '../../types';
+import { resolveMediaUrl } from '../../utils/url';
 
 type InfoRouteProp = RouteProp<MainStackParamList, 'ConversationInfo'>;
 type NavProp = NativeStackNavigationProp<MainStackParamList>;
@@ -66,6 +68,55 @@ export default function ConversationInfoScreen() {
   const [addMembersOpen, setAddMembersOpen] = useState(false);
   const [selectedToAdd, setSelectedToAdd] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const [serverMedia, setServerMedia] = useState<Message[] | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const { data } = await convApi.getConversationMedia(conversationId);
+        const raw = Array.isArray(data?.items)
+          ? data.items
+          : Array.isArray(data?.media)
+            ? data.media
+            : Array.isArray(data?.messages)
+              ? data.messages
+              : [];
+        if (!cancelled && raw.length > 0) {
+          const mapped: Message[] = raw.map((m: any) => {
+            const att = m.attachment || {};
+            const attUrl = resolveMediaUrl(att.url || m.url);
+            const imageUrl =
+              resolveMediaUrl(m.imageUrl) ??
+              (m.type === 'image' ? attUrl : undefined);
+            const rawType = m.type === 'audio' ? 'voice' : m.type || 'file';
+            return {
+              id: String(m._id || m.id),
+              conversationId,
+              senderId: String(m.sender?._id || m.sender || ''),
+              senderName: m.sender?.displayName || '',
+              type: rawType,
+              content: m.text || att.fileName || m.fileName || '',
+              createdAt: m.createdAt ? new Date(m.createdAt).getTime() : Date.now(),
+              status: 'seen',
+              imageUrl,
+              fileUrl: attUrl,
+              fileName: att.fileName || m.fileName,
+              fileExt:
+                att.fileName?.split('.').pop()?.toUpperCase()?.slice(0, 6) ||
+                'FILE',
+            };
+          });
+          setServerMedia(mapped);
+        }
+      } catch {
+        // Giữ fallback từ messages cache khi ngoại tuyến
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [conversationId]);
 
   const isOwner = Boolean(
     conversation?.isGroup &&
@@ -99,17 +150,19 @@ export default function ConversationInfoScreen() {
     return friends.filter((f) => !memberIds.has(f.id));
   }, [conversation, friends]);
 
+  const mediaSource = serverMedia ?? messages;
+
   const sharedImages = useMemo(
-    () => messages.filter((m) => m.type === 'image' && m.imageUrl),
-    [messages],
+    () => mediaSource.filter((m) => m.type === 'image' && m.imageUrl),
+    [mediaSource],
   );
 
   const sharedFiles = useMemo(
     () =>
-      messages.filter(
+      mediaSource.filter(
         (m) => m.type === 'file' || m.type === 'video' || m.type === 'voice',
       ),
-    [messages],
+    [mediaSource],
   );
 
   if (!conversation) {

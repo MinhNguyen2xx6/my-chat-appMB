@@ -98,6 +98,42 @@ export const sendTextMessage = (
     ...(replyTo ? { replyTo } : {}),
   });
 
+// Lấy danh sách 8 bộ sticker hợp lệ từ server
+export const getStickers = () => api.get('/stickers');
+
+// Gửi tin nhắn sticker (dùng stickerId hợp lệ từ catalog server)
+export const sendStickerMessage = (
+  convId: string,
+  payload: {
+    stickerId?: string;
+    packId?: string;
+    emoji?: string;
+    label?: string;
+  },
+) =>
+  api.post(`/conversations/${convId}/messages`, {
+    type: 'sticker',
+    text: payload.label || payload.emoji || '[Sticker]',
+    sticker: {
+      id: payload.stickerId,
+      packId: payload.packId,
+      emoji: payload.emoji,
+      label: payload.label,
+    },
+    stickerId: payload.stickerId,
+  });
+
+// Gửi tin nhắn vị trí
+export const sendLocationMessage = (
+  convId: string,
+  payload: { name: string; address: string },
+) =>
+  api.post(`/conversations/${convId}/messages`, {
+    type: 'location',
+    text: `📍 ${payload.name} — ${payload.address}`,
+    location: payload,
+  });
+
 // Sửa tin nhắn văn bản (trong vòng 15 phút)
 export const editMessage = (convId: string, messageId: string, text: string) =>
   api.patch(`/conversations/${convId}/messages/${messageId}`, { text });

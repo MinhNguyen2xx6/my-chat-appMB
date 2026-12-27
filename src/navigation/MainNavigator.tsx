@@ -14,6 +14,7 @@ import AccountSecurityScreen from '../screens/profile/AccountSecurityScreen';
 import BackupRestoreScreen from '../screens/profile/BackupRestoreScreen';
 import BlockedUsersScreen from '../screens/profile/BlockedUsersScreen';
 import EditProfileScreen from '../screens/profile/EditProfileScreen';
+import StorageDataScreen from '../screens/profile/StorageDataScreen';
 import { useCallStore } from '../store/useCallStore';
 import { MainStackParamList } from '../types';
 
@@ -45,6 +46,7 @@ export default function MainNavigator() {
         />
         <Stack.Screen name="BlockedUsers" component={BlockedUsersScreen} />
         <Stack.Screen name="BackupRestore" component={BackupRestoreScreen} />
+        <Stack.Screen name="StorageData" component={StorageDataScreen} />
       </Stack.Navigator>
 
       {/* Global 1-1 Audio/Video Call Overlay */}

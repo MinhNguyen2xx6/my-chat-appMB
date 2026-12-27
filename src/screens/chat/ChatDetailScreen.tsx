@@ -20,7 +20,7 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { launchImageLibrary } from 'react-native-image-picker';
 import DocumentPicker from 'react-native-document-picker';
-import ChatInput from '../../components/chat/ChatInput';
+import ChatInput, { StickerChoice } from '../../components/chat/ChatInput';
 import MessageBubble from '../../components/chat/MessageBubble';
 import Avatar from '../../components/common/Avatar';
 import { Theme } from '../../config/theme';
@@ -98,6 +98,9 @@ export default function ChatDetailScreen() {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<Message[]>([]);
   const [searching, setSearching] = useState(false);
+  const [locationModalOpen, setLocationModalOpen] = useState(false);
+  const [locationName, setLocationName] = useState('');
+  const [locationAddress, setLocationAddress] = useState('');
 
   useEffect(() => {
     hasInitialScrolledRef.current = false;
@@ -226,11 +229,58 @@ export default function ChatDetailScreen() {
     }, 80);
   };
 
-  const showComingSoon = (featureName: string) => {
+  const handleSendSticker = (sticker: StickerChoice) => {
+    sendMessage({
+      conversationId,
+      type: 'sticker',
+      content: sticker.label || sticker.emoji || '[Sticker]',
+      stickerId: sticker.id,
+      stickerPackId: sticker.packId,
+      stickerUrl: sticker.url,
+      stickerEmoji: sticker.emoji,
+      stickerLabel: sticker.label,
+    });
+    scrollToEndSoon();
+  };
+
+  const handleSendVoice = (durationSec: number, audioUri?: string) => {
+    if (audioUri) {
+      sendMessage({
+        conversationId,
+        type: 'voice',
+        content: '[Tin nhắn thoại]',
+        fileUrl: audioUri,
+        mimeType: 'audio/mp4',
+        fileName: `voice_${Date.now()}.m4a`,
+        voiceDurationSec: durationSec,
+      });
+      scrollToEndSoon();
+      return;
+    }
     Alert.alert(
-      'Đang phát triển',
-      `Tính năng "${featureName}" hiện đang được phát triển và sẽ sớm ra mắt.`,
+      'Chưa có module thu âm native',
+      'Cần cài thêm react-native-audio-recorder-player để thu âm trực tiếp, hoặc bạn có thể chọn tệp âm thanh có sẵn từ thiết bị.',
+      [
+        { text: 'Đóng', style: 'cancel' },
+        { text: 'Chọn tệp âm thanh', onPress: handlePickAndSendFile },
+      ],
     );
+  };
+
+  const handleConfirmSendLocation = () => {
+    const name = locationName.trim() || 'Vị trí hiện tại';
+    const address = locationAddress.trim() || 'TP. Hồ Chí Minh';
+    setLocationModalOpen(false);
+    setLocationName('');
+    setLocationAddress('');
+    sendMessage({
+      conversationId,
+      type: 'location',
+      content: `📍 ${name} — ${address}`,
+      locationName: name,
+      locationAddress: address,
+    });
+    scrollToEndSoon();
   };
 
   const handlePickAndSendImage = async () => {
@@ -735,13 +785,58 @@ export default function ChatDetailScreen() {
             setReplyingTo(null);
             scrollToEndSoon();
           }}
-          onSendSticker={() => showComingSoon('Gửi Sticker')}
+          onSendSticker={handleSendSticker}
           onSendImage={handlePickAndSendImage}
           onSendFile={handlePickAndSendFile}
-          onSendLocation={() => showComingSoon('Chia sẻ vị trí')}
-          onSendVoice={() => showComingSoon('Ghi âm tin nhắn thoại')}
+          onSendLocation={() => setLocationModalOpen(true)}
+          onSendVoice={handleSendVoice}
         />
       </View>
+
+      {/* Location Picker Modal */}
+      <Modal
+        visible={locationModalOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setLocationModalOpen(false)}
+      >
+        <Pressable
+          style={styles.locationOverlay}
+          onPress={() => setLocationModalOpen(false)}
+        >
+          <Pressable style={styles.locationCard} onPress={() => {}}>
+            <Text style={styles.locationModalTitle}>📍 Chia sẻ vị trí</Text>
+            <TextInput
+              style={styles.locationInput}
+              value={locationName}
+              onChangeText={setLocationName}
+              placeholder="Tên địa điểm (vd: Quán cà phê, Văn phòng...)"
+              placeholderTextColor={Theme.colors.textMuted}
+            />
+            <TextInput
+              style={styles.locationInput}
+              value={locationAddress}
+              onChangeText={setLocationAddress}
+              placeholder="Địa chỉ chi tiết (vd: Quận 1, TP. Hồ Chí Minh)"
+              placeholderTextColor={Theme.colors.textMuted}
+            />
+            <View style={styles.locationBtnRow}>
+              <TouchableOpacity
+                style={styles.locationCancelBtn}
+                onPress={() => setLocationModalOpen(false)}
+              >
+                <Text style={styles.locationCancelText}>Hủy</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.locationSendBtn}
+                onPress={handleConfirmSendLocation}
+              >
+                <Text style={styles.locationSendText}>Gửi vị trí</Text>
+              </TouchableOpacity>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
 
       {/* Message Long-Press Actions & Quick Reactions */}
       <Modal
@@ -1150,5 +1245,61 @@ const styles = StyleSheet.create({
   },
   actionDangerText: {
     color: Theme.colors.danger,
+  },
+  // Location modal
+  locationOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.4)',
+    justifyContent: 'center',
+    paddingHorizontal: 22,
+  },
+  locationCard: {
+    backgroundColor: Theme.colors.surface,
+    borderRadius: 18,
+    padding: 18,
+    gap: 12,
+  },
+  locationModalTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: Theme.colors.textPrimary,
+  },
+  locationInput: {
+    backgroundColor: Theme.colors.background,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: Theme.colors.border,
+    paddingHorizontal: 13,
+    paddingVertical: 10,
+    fontSize: 14,
+    color: Theme.colors.textPrimary,
+  },
+  locationBtnRow: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 10,
+    marginTop: 4,
+  },
+  locationCancelBtn: {
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    borderRadius: 10,
+    backgroundColor: Theme.colors.background,
+  },
+  locationCancelText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Theme.colors.textSecondary,
+  },
+  locationSendBtn: {
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    borderRadius: 10,
+    backgroundColor: Theme.colors.primaryDark,
+  },
+  locationSendText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
 });

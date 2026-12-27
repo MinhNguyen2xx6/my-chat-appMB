@@ -1,6 +1,7 @@
 export type MainTabKey =
   | 'messages'
   | 'contacts'
+  | 'discover'
   | 'timeline'
   | 'profile';
 
@@ -76,6 +77,9 @@ export interface Message {
   fileSize?: string;
   fileSizeBytes?: number;
   fileExt?: string;
+  stickerId?: string;
+  stickerPackId?: string;
+  stickerUrl?: string;
   stickerEmoji?: string;
   stickerLabel?: string;
   voiceDurationSec?: number;
@@ -231,4 +235,5 @@ export type MainStackParamList = {
   AccountSecurity: undefined;
   BlockedUsers: undefined;
   BackupRestore: undefined;
+  StorageData: undefined;
 };

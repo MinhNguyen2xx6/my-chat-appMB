@@ -28,7 +28,8 @@ const SETTINGS_ITEMS: Array<{
     | 'AccountSecurity'
     | 'BlockedUsers'
     | 'CallHistory'
-    | 'BackupRestore';
+    | 'BackupRestore'
+    | 'StorageData';
   inDev?: boolean;
 }> = [
   {
@@ -70,8 +71,8 @@ const SETTINGS_ITEMS: Array<{
     id: 'storage',
     icon: '💾',
     title: 'Dung lượng và dữ liệu',
-    subtitle: 'Quản lý bộ nhớ đệm và tải xuống',
-    inDev: true,
+    subtitle: 'Quản lý bộ nhớ đệm MMKV và đồng bộ',
+    route: 'StorageData',
   },
   {
     id: 'theme',

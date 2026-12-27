@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Alert,
+  Image,
   Keyboard,
   ScrollView,
   StyleSheet,
@@ -11,7 +12,18 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Theme } from '../../config/theme';
+import { getStickers } from '../../services/api/conversations';
 import { Message } from '../../types';
+import { formatVoiceDuration } from '../../utils/formatDate';
+import { resolveMediaUrl } from '../../utils/url';
+
+export interface StickerChoice {
+  id?: string;
+  packId?: string;
+  emoji: string;
+  label: string;
+  url?: string;
+}
 
 interface ChatInputProps {
   disabled?: boolean;
@@ -23,11 +35,11 @@ interface ChatInputProps {
   onSaveEdit?: (messageId: string, newText: string) => void;
   onTypingChange?: (isTyping: boolean) => void;
   onSendText: (text: string) => void;
-  onSendSticker: (emoji: string, label: string) => void;
+  onSendSticker: (sticker: StickerChoice) => void;
   onSendImage: () => void;
   onSendFile: () => void;
   onSendLocation: () => void;
-  onSendVoice: (durationSec: number) => void;
+  onSendVoice: (durationSec: number, audioUri?: string) => void;
 }
 
 const EMOJIS = [
@@ -36,18 +48,28 @@ const EMOJIS = [
   '😢', '😮', '🤔', '😴', '💯', '👌', '🌸', '🌈',
 ];
 
-const STICKERS = [
-  { emoji: '🐻', label: 'Chào bạn!' },
-  { emoji: '🥳', label: 'Tuyệt vời!' },
-  { emoji: '🫶', label: 'Yêu thương' },
-  { emoji: '🚀', label: 'Triển thôi!' },
-  { emoji: '☕', label: 'Cà phê nhé' },
-  { emoji: '😴', label: 'Ngủ ngon' },
-  { emoji: '👏', label: 'Xuất sắc' },
-  { emoji: '🙏', label: 'Cảm ơn nha' },
+const FALLBACK_STICKERS: StickerChoice[] = [
+  { id: 'st_hello', packId: 'vn_basic', emoji: '🐻', label: 'Chào bạn!' },
+  { id: 'st_awesome', packId: 'vn_basic', emoji: '🥳', label: 'Tuyệt vời!' },
+  { id: 'st_love', packId: 'vn_basic', emoji: '🫶', label: 'Yêu thương' },
+  { id: 'st_go', packId: 'vn_basic', emoji: '🚀', label: 'Triển thôi!' },
+  { id: 'st_coffee', packId: 'vn_basic', emoji: '☕', label: 'Cà phê nhé' },
+  { id: 'st_sleep', packId: 'vn_basic', emoji: '😴', label: 'Ngủ ngon' },
+  { id: 'st_clap', packId: 'vn_basic', emoji: '👏', label: 'Xuất sắc' },
+  { id: 'st_thanks', packId: 'vn_basic', emoji: '🙏', label: 'Cảm ơn nha' },
 ];
 
 type DrawerMode = 'none' | 'emoji' | 'attach';
+
+const loadAudioRecorder = (): any => {
+  try {
+    const mod = require('react-native-audio-recorder-player');
+    const Cls = mod?.default || mod;
+    return typeof Cls === 'function' ? new Cls() : Cls;
+  } catch {
+    return null;
+  }
+};
 
 export default function ChatInput({
   disabled = false,
@@ -69,8 +91,78 @@ export default function ChatInput({
   const [text, setText] = useState('');
   const [drawer, setDrawer] = useState<DrawerMode>('none');
   const [emojiTab, setEmojiTab] = useState<'emoji' | 'sticker'>('emoji');
+  const [stickers, setStickers] = useState<StickerChoice[]>(FALLBACK_STICKERS);
+  const [stickersLoaded, setStickersLoaded] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordSec, setRecordSec] = useState(0);
+  const recorderRef = useRef<any>(null);
+  const recordTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const isTypingRef = useRef(false);
   const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (drawer !== 'emoji' || emojiTab !== 'sticker' || stickersLoaded) {
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const { data } = await getStickers();
+        const packs = Array.isArray(data?.packs)
+          ? data.packs
+          : Array.isArray(data?.stickers)
+            ? data.stickers
+            : Array.isArray(data)
+              ? data
+              : [];
+        const flattened: StickerChoice[] = [];
+        for (const p of packs) {
+          if (Array.isArray(p?.stickers)) {
+            for (const s of p.stickers) {
+              flattened.push({
+                id: String(s.id || s._id || ''),
+                packId: String(p.id || p._id || ''),
+                emoji: s.emoji || '😊',
+                label: s.label || s.name || p.name || '',
+                url: resolveMediaUrl(s.url),
+              });
+            }
+          } else if (p && (p.id || p.emoji || p.url)) {
+            flattened.push({
+              id: String(p.id || p._id || ''),
+              packId: p.packId,
+              emoji: p.emoji || '😊',
+              label: p.label || p.name || '',
+              url: resolveMediaUrl(p.url),
+            });
+          }
+        }
+        if (!cancelled && flattened.length > 0) {
+          setStickers(flattened);
+        }
+      } catch {
+        // Dùng bộ sticker mặc định khi ngoại tuyến
+      } finally {
+        if (!cancelled) {
+          setStickersLoaded(true);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [drawer, emojiTab, stickersLoaded]);
+
+  useEffect(() => {
+    return () => {
+      if (recordTimerRef.current) {
+        clearInterval(recordTimerRef.current);
+      }
+      if (recorderRef.current) {
+        recorderRef.current.stopRecorder?.().catch?.(() => {});
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (editingMessage) {
@@ -154,13 +246,66 @@ export default function ChatInput({
     setText('');
   };
 
-  const handleStartRecord = () => {
+  const handleStartRecord = async () => {
     setDrawer('none');
-    if (onSendVoice) {
-      onSendVoice(0);
-    } else {
-      showComingSoon('Ghi âm tin nhắn thoại');
+    Keyboard.dismiss();
+    setRecordSec(0);
+    setIsRecording(true);
+    try {
+      const rec = loadAudioRecorder();
+      if (rec?.startRecorder) {
+        recorderRef.current = rec;
+        await rec.startRecorder();
+      }
+    } catch {
+      recorderRef.current = null;
     }
+    if (recordTimerRef.current) {
+      clearInterval(recordTimerRef.current);
+    }
+    recordTimerRef.current = setInterval(() => {
+      setRecordSec((prev) => prev + 1);
+    }, 1000);
+  };
+
+  const handleCancelRecord = async () => {
+    if (recordTimerRef.current) {
+      clearInterval(recordTimerRef.current);
+      recordTimerRef.current = null;
+    }
+    if (recorderRef.current?.stopRecorder) {
+      try {
+        await recorderRef.current.stopRecorder();
+      } catch {
+        // ignore
+      }
+      recorderRef.current = null;
+    }
+    setIsRecording(false);
+    setRecordSec(0);
+  };
+
+  const handleFinishRecord = async () => {
+    const duration = Math.max(1, recordSec);
+    if (recordTimerRef.current) {
+      clearInterval(recordTimerRef.current);
+      recordTimerRef.current = null;
+    }
+    let audioUri: string | undefined;
+    if (recorderRef.current?.stopRecorder) {
+      try {
+        const res = await recorderRef.current.stopRecorder();
+        if (typeof res === 'string' && res.length > 0) {
+          audioUri = res;
+        }
+      } catch {
+        // ignore
+      }
+      recorderRef.current = null;
+    }
+    setIsRecording(false);
+    setRecordSec(0);
+    onSendVoice(duration, audioUri);
   };
 
   if (disabled) {
@@ -215,61 +360,86 @@ export default function ChatInput({
         </View>
       )}
 
-      <View style={styles.inputBar}>
-        <TouchableOpacity
-          style={[
-            styles.iconBtn,
-            drawer === 'emoji' && styles.iconBtnActive,
-          ]}
-          onPress={() => toggleDrawer('emoji')}
-          accessibilityLabel="Biểu tượng cảm xúc"
-        >
-          <Text style={styles.iconText}>😊</Text>
-        </TouchableOpacity>
-
-        <View style={styles.textInputWrap}>
-          <TextInput
-            style={styles.textInput}
-            value={text}
-            onChangeText={handleChangeText}
-            onFocus={() => setDrawer('none')}
-            onBlur={stopTypingNow}
-            placeholder={editingMessage ? 'Sửa tin nhắn...' : 'Tin nhắn...'}
-            placeholderTextColor={Theme.colors.textMuted}
-            multiline
-            maxLength={2000}
-          />
-        </View>
-
-        <TouchableOpacity
-          style={[
-            styles.iconBtn,
-            drawer === 'attach' && styles.iconBtnActive,
-          ]}
-          onPress={() => toggleDrawer('attach')}
-          accessibilityLabel="Đính kèm"
-        >
-          <Text style={styles.iconText}>📎</Text>
-        </TouchableOpacity>
-
-        {text.trim().length > 0 ? (
+      {isRecording ? (
+        <View style={styles.recordBar}>
+          <TouchableOpacity
+            style={styles.recordCancelBtn}
+            onPress={handleCancelRecord}
+          >
+            <Text style={styles.recordCancelText}>Hủy</Text>
+          </TouchableOpacity>
+          <View style={styles.recordCenter}>
+            <View style={styles.recordDot} />
+            <Text style={styles.recordTimer}>
+              {formatVoiceDuration(recordSec)}
+            </Text>
+            <Text style={styles.recordHint}>Đang ghi âm...</Text>
+          </View>
           <TouchableOpacity
             style={styles.sendBtn}
-            onPress={handleSend}
-            accessibilityLabel="Gửi tin nhắn"
+            onPress={handleFinishRecord}
+            accessibilityLabel="Gửi tin nhắn thoại"
           >
             <Text style={styles.sendBtnText}>➤</Text>
           </TouchableOpacity>
-        ) : (
+        </View>
+      ) : (
+        <View style={styles.inputBar}>
           <TouchableOpacity
-            style={styles.micBtn}
-            onPress={handleStartRecord}
-            accessibilityLabel="Ghi âm (Đang phát triển)"
+            style={[
+              styles.iconBtn,
+              drawer === 'emoji' && styles.iconBtnActive,
+            ]}
+            onPress={() => toggleDrawer('emoji')}
+            accessibilityLabel="Biểu tượng cảm xúc"
           >
-            <Text style={styles.iconText}>🎙️</Text>
+            <Text style={styles.iconText}>😊</Text>
           </TouchableOpacity>
-        )}
-      </View>
+
+          <View style={styles.textInputWrap}>
+            <TextInput
+              style={styles.textInput}
+              value={text}
+              onChangeText={handleChangeText}
+              onFocus={() => setDrawer('none')}
+              onBlur={stopTypingNow}
+              placeholder={editingMessage ? 'Sửa tin nhắn...' : 'Tin nhắn...'}
+              placeholderTextColor={Theme.colors.textMuted}
+              multiline
+              maxLength={2000}
+            />
+          </View>
+
+          <TouchableOpacity
+            style={[
+              styles.iconBtn,
+              drawer === 'attach' && styles.iconBtnActive,
+            ]}
+            onPress={() => toggleDrawer('attach')}
+            accessibilityLabel="Đính kèm"
+          >
+            <Text style={styles.iconText}>📎</Text>
+          </TouchableOpacity>
+
+          {text.trim().length > 0 ? (
+            <TouchableOpacity
+              style={styles.sendBtn}
+              onPress={handleSend}
+              accessibilityLabel="Gửi tin nhắn"
+            >
+              <Text style={styles.sendBtnText}>➤</Text>
+            </TouchableOpacity>
+          ) : (
+            <TouchableOpacity
+              style={styles.micBtn}
+              onPress={handleStartRecord}
+              accessibilityLabel="Ghi âm tin nhắn thoại"
+            >
+              <Text style={styles.iconText}>🎙️</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+      )}
 
       {/* Emoji / Sticker Drawer */}
       {drawer === 'emoji' && (
@@ -304,7 +474,7 @@ export default function ChatInput({
                   emojiTab === 'sticker' && styles.drawerTabTextActive,
                 ]}
               >
-                Sticker (Đang phát triển)
+                Sticker
               </Text>
             </TouchableOpacity>
           </View>
@@ -314,20 +484,27 @@ export default function ChatInput({
               contentContainerStyle={styles.stickerGrid}
               showsVerticalScrollIndicator={false}
             >
-              {STICKERS.map((s) => (
+              {stickers.map((s, idx) => (
                 <TouchableOpacity
-                  key={s.label}
-                  style={[styles.stickerItem, styles.devOpacity]}
+                  key={s.id || `${s.label}_${idx}`}
+                  style={styles.stickerItem}
                   onPress={() => {
-                    if (onSendSticker) {
-                      onSendSticker(s.emoji, s.label);
-                    } else {
-                      showComingSoon('Gửi Sticker');
-                    }
+                    onSendSticker(s);
+                    setDrawer('none');
                   }}
                 >
-                  <Text style={styles.stickerItemEmoji}>{s.emoji}</Text>
-                  <Text style={styles.stickerItemLabel}>{s.label}</Text>
+                  {s.url ? (
+                    <Image
+                      source={{ uri: s.url }}
+                      style={styles.stickerImgThumb}
+                      resizeMode="contain"
+                    />
+                  ) : (
+                    <Text style={styles.stickerItemEmoji}>{s.emoji}</Text>
+                  )}
+                  <Text style={styles.stickerItemLabel} numberOfLines={1}>
+                    {s.label}
+                  </Text>
                 </TouchableOpacity>
               ))}
             </ScrollView>
@@ -364,7 +541,7 @@ export default function ChatInput({
           </TouchableOpacity>
 
           <TouchableOpacity
-            style={[styles.attachItem, styles.devOpacity]}
+            style={styles.attachItem}
             onPress={() => {
               setDrawer('none');
               onSendFile();
@@ -374,11 +551,10 @@ export default function ChatInput({
               <Text style={styles.attachEmoji}>📄</Text>
             </View>
             <Text style={styles.attachLabel}>Tài liệu</Text>
-            <Text style={styles.devTag}>Đang phát triển</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
-            style={[styles.attachItem, styles.devOpacity]}
+            style={styles.attachItem}
             onPress={() => {
               setDrawer('none');
               onSendLocation();
@@ -388,18 +564,16 @@ export default function ChatInput({
               <Text style={styles.attachEmoji}>📍</Text>
             </View>
             <Text style={styles.attachLabel}>Vị trí</Text>
-            <Text style={styles.devTag}>Đang phát triển</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
-            style={[styles.attachItem, styles.devOpacity]}
+            style={styles.attachItem}
             onPress={handleStartRecord}
           >
             <View style={[styles.attachCircle, { backgroundColor: '#FEF3C7' }]}>
               <Text style={styles.attachEmoji}>🎙️</Text>
             </View>
             <Text style={styles.attachLabel}>Ghi âm</Text>
-            <Text style={styles.devTag}>Đang phát triển</Text>
           </TouchableOpacity>
         </View>
       )}
@@ -452,6 +626,53 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '700',
     color: Theme.colors.textSecondary,
+  },
+  recordBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 10,
+  },
+  recordCancelBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: Theme.radius.pill,
+    backgroundColor: '#FFF5F5',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+  },
+  recordCancelText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: Theme.colors.danger,
+  },
+  recordCenter: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  recordDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: Theme.colors.danger,
+  },
+  recordTimer: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: Theme.colors.textPrimary,
+  },
+  recordHint: {
+    fontSize: 12.5,
+    color: Theme.colors.textSecondary,
+  },
+  stickerImgThumb: {
+    width: 44,
+    height: 44,
   },
   disabledBar: {
     backgroundColor: Theme.colors.surfaceAlt,

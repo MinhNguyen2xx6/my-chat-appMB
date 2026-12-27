@@ -1,8 +1,24 @@
-// Genymotion: máy host là 10.0.3.2. Khi deploy thì đổi sang https://api.minhng.id.com
+import DeviceInfo from 'react-native-device-info';
 
-//export const SERVER_URL = 'http://10.0.3.2:5001';
-//export const API_URL = `${SERVER_URL}/api`;
+let Config: {SERVER_URL?: string} | undefined;
+try {
+  Config = require('react-native-config').default;
+} catch {
+  Config = undefined;
+}
 
+const isStaging = DeviceInfo.getBundleId().endsWith('.staging');
 
-export const SERVER_URL = 'http://localhost:5001';
+// Dev (adb reverse): http://localhost:5001
+// Staging APK (.staging): Render | Prod APK: K3s self-host
+const DEFAULT_SERVER_URL = __DEV__
+  ? 'http://localhost:5001'
+  : isStaging
+    ? 'https://my-chat-yknz.onrender.com'
+    : 'https://api.minhng.id.vn';
+
+const rawServerUrl = Config?.SERVER_URL?.trim() || DEFAULT_SERVER_URL;
+
+export const APP_ENV = __DEV__ ? 'dev' : isStaging ? 'staging' : 'prod';
+export const SERVER_URL = rawServerUrl.replace(/\/+$/, '');
 export const API_URL = `${SERVER_URL}/api`;

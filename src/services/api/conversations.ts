@@ -81,9 +81,50 @@ export const deleteConversation = (convId: string) =>
 export const clearMessages = (convId: string) =>
   api.delete(`/conversations/${convId}/messages`);
 
-// Gửi tin nhắn văn bản
-export const sendTextMessage = (convId: string, text: string) =>
-  api.post(`/conversations/${convId}/messages`, { text });
+// Đồng bộ ghim hội thoại & tắt thông báo (mutedUntil)
+export const updateConversationPreferences = (
+  convId: string,
+  payload: { isPinned?: boolean; mutedUntil?: string | null },
+) => api.patch(`/conversations/${convId}/preferences`, payload);
+
+// Gửi tin nhắn văn bản (có hỗ trợ replyTo)
+export const sendTextMessage = (
+  convId: string,
+  text: string,
+  replyTo?: string,
+) =>
+  api.post(`/conversations/${convId}/messages`, {
+    text,
+    ...(replyTo ? { replyTo } : {}),
+  });
+
+// Sửa tin nhắn văn bản (trong vòng 15 phút)
+export const editMessage = (convId: string, messageId: string, text: string) =>
+  api.patch(`/conversations/${convId}/messages/${messageId}`, { text });
+
+// Thu hồi tin nhắn
+export const recallMessage = (convId: string, messageId: string) =>
+  api.delete(`/conversations/${convId}/messages/${messageId}`);
+
+// Thả / đổi / gỡ cảm xúc (reaction toggle)
+export const toggleMessageReaction = (
+  convId: string,
+  messageId: string,
+  emoji: string,
+) =>
+  api.post(`/conversations/${convId}/messages/${messageId}/reactions`, {
+    emoji,
+  });
+
+// Tìm kiếm tin nhắn trong hội thoại
+export const searchConversationMessages = (
+  convId: string,
+  query: string,
+  limit: number = 30,
+) =>
+  api.get(`/conversations/${convId}/messages/search`, {
+    params: { q: query, limit },
+  });
 
 // Gửi tin nhắn ảnh (FormData, field "image")
 export const sendImageMessage = (convId: string, formData: FormData) =>

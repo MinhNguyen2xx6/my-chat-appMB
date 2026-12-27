@@ -11,6 +11,7 @@ import {
   StatusBar,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -26,13 +27,21 @@ import { Theme } from '../../config/theme';
 import { CURRENT_USER_ID, useChatStore } from '../../store/useChatStore';
 import { useAuthStore } from '../../store/useAuthStore';
 import { useCallStore } from '../../store/useCallStore';
-import { MainStackParamList, Message } from '../../types';
-import { formatDateSeparator, isSameCalendarDay } from '../../utils/formatDate';
+import { emitTyping } from '../../services/socket';
+import { MainStackParamList, Message, TypingUser } from '../../types';
+import {
+  formatClockTime,
+  formatDateSeparator,
+  isSameCalendarDay,
+} from '../../utils/formatDate';
 
 type ChatRouteProp = RouteProp<MainStackParamList, 'ChatDetail'>;
 type NavProp = NativeStackNavigationProp<MainStackParamList>;
 
 const EMPTY_MESSAGES: Message[] = [];
+const EMPTY_TYPING: TypingUser[] = [];
+const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '😡'];
+const EDIT_WINDOW_MS = 15 * 60 * 1000;
 
 export default function ChatDetailScreen() {
   const insets = useSafeAreaInsets();
@@ -62,6 +71,13 @@ export default function ChatDetailScreen() {
   );
   const sendMessage = useChatStore((s) => s.sendMessage);
   const retryMessage = useChatStore((s) => s.retryMessage);
+  const editMessage = useChatStore((s) => s.editMessage);
+  const recallMessage = useChatStore((s) => s.recallMessage);
+  const toggleMessageReaction = useChatStore((s) => s.toggleMessageReaction);
+  const searchMessages = useChatStore((s) => s.searchMessages);
+  const typingUsers = useChatStore(
+    (s) => s.typingByConversation[conversationId] ?? EMPTY_TYPING,
+  );
   const fetchMessages = useChatStore((s) => s.fetchMessages);
   const loadMoreMessages = useChatStore((s) => s.loadMoreMessages);
   const fetchConversationById = useChatStore((s) => s.fetchConversationById);
@@ -75,6 +91,13 @@ export default function ChatDetailScreen() {
 
   const [previewImage, setPreviewImage] = useState<string | null>(null);
   const [loadingConv, setLoadingConv] = useState(!conversation);
+  const [replyingTo, setReplyingTo] = useState<Message | null>(null);
+  const [editingMessage, setEditingMessage] = useState<Message | null>(null);
+  const [actionMessage, setActionMessage] = useState<Message | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<Message[]>([]);
+  const [searching, setSearching] = useState(false);
 
   useEffect(() => {
     hasInitialScrolledRef.current = false;
@@ -85,9 +108,49 @@ export default function ChatDetailScreen() {
     markAsRead(conversationId);
 
     return () => {
+      emitTyping(conversationId, false);
       setActiveConversationId(null);
     };
   }, [conversationId, setActiveConversationId, markAsRead]);
+
+  // Tìm kiếm tin nhắn trong hội thoại (debounced)
+  useEffect(() => {
+    if (!searchOpen) {
+      setSearchResults([]);
+      setSearching(false);
+      return;
+    }
+    const q = searchQuery.trim();
+    if (!q) {
+      setSearchResults([]);
+      setSearching(false);
+      return;
+    }
+
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        setSearching(true);
+        const results = await searchMessages(conversationId, q);
+        if (!cancelled) {
+          setSearchResults(results);
+        }
+      } catch {
+        if (!cancelled) {
+          setSearchResults([]);
+        }
+      } finally {
+        if (!cancelled) {
+          setSearching(false);
+        }
+      }
+    }, 350);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [searchOpen, searchQuery, conversationId, searchMessages]);
 
   // Hiển thị tin nhắn từ cache ngay lập tức; chỉ gọi API đồng bộ nền khi phiên đã sẵn sàng
   useEffect(() => {
@@ -313,11 +376,78 @@ export default function ChatDetailScreen() {
     );
   }
 
-  const subtitle = conversation.isGroup
-    ? `${conversation.members.length} thành viên`
-    : conversation.isOnline
-      ? 'Đang hoạt động'
-      : conversation.lastActiveText || 'Hoạt động gần đây';
+  const typingLabel = useMemo(() => {
+    if (typingUsers.length === 0) return '';
+    if (!conversation.isGroup) return 'Đang nhập...';
+    const first = typingUsers[0].displayName || 'Ai đó';
+    if (typingUsers.length === 1) return `${first} đang nhập...`;
+    return `${first} và ${typingUsers.length - 1} người khác đang nhập...`;
+  }, [typingUsers, conversation.isGroup]);
+
+  const subtitle = typingLabel
+    ? typingLabel
+    : conversation.isGroup
+      ? `${conversation.members.length} thành viên`
+      : conversation.isOnline
+        ? 'Đang hoạt động'
+        : conversation.lastActiveText || 'Hoạt động gần đây';
+
+  const isActionMsgOwn = Boolean(
+    actionMessage &&
+      ((myUserId && actionMessage.senderId === String(myUserId)) ||
+        actionMessage.senderId === CURRENT_USER_ID),
+  );
+  const canEditActionMsg = Boolean(
+    isActionMsgOwn &&
+      actionMessage &&
+      actionMessage.type === 'text' &&
+      !actionMessage.isRecalled &&
+      !actionMessage.id.startsWith('temp_') &&
+      Date.now() - actionMessage.createdAt <= EDIT_WINDOW_MS,
+  );
+  const canRecallActionMsg = Boolean(
+    isActionMsgOwn &&
+      actionMessage &&
+      !actionMessage.isRecalled &&
+      !actionMessage.id.startsWith('temp_'),
+  );
+
+  const handleSaveEdit = async (messageId: string, newText: string) => {
+    try {
+      await editMessage(conversationId, messageId, newText);
+      setEditingMessage(null);
+    } catch (err: any) {
+      Alert.alert(
+        'Không thể sửa tin nhắn',
+        err?.response?.data?.message ||
+          'Chỉ có thể sửa tin nhắn văn bản trong vòng 15 phút.',
+      );
+    }
+  };
+
+  const handleConfirmRecall = (msg: Message) => {
+    Alert.alert(
+      'Thu hồi tin nhắn',
+      'Tin nhắn này sẽ bị thu hồi với mọi người trong cuộc trò chuyện.',
+      [
+        { text: 'Hủy', style: 'cancel' },
+        {
+          text: 'Thu hồi',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await recallMessage(conversationId, msg.id);
+            } catch (err: any) {
+              Alert.alert(
+                'Lỗi',
+                err?.response?.data?.message || 'Không thể thu hồi tin nhắn.',
+              );
+            }
+          },
+        },
+      ],
+    );
+  };
 
   return (
     <View style={styles.root}>
@@ -392,6 +522,18 @@ export default function ChatDetailScreen() {
 
           <TouchableOpacity
             style={styles.headerActionBtn}
+            onPress={() => {
+              setSearchOpen((v) => !v);
+              setSearchQuery('');
+            }}
+            hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+            accessibilityLabel="Tìm kiếm tin nhắn"
+          >
+            <Text style={styles.headerActionIcon}>🔍</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.headerActionBtn}
             onPress={() =>
               navigation.navigate('ConversationInfo', { conversationId })
             }
@@ -402,6 +544,74 @@ export default function ChatDetailScreen() {
           </TouchableOpacity>
         </View>
       </View>
+
+      {/* In-conversation Search Bar */}
+      {searchOpen && (
+        <View style={styles.searchPanel}>
+          <View style={styles.searchBarRow}>
+            <TextInput
+              style={styles.searchInput}
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+              placeholder="Tìm tin nhắn trong hội thoại..."
+              placeholderTextColor={Theme.colors.textMuted}
+              autoFocus
+            />
+            {searching ? (
+              <ActivityIndicator
+                size="small"
+                color={Theme.colors.primaryDark}
+              />
+            ) : null}
+            <TouchableOpacity
+              onPress={() => {
+                setSearchOpen(false);
+                setSearchQuery('');
+              }}
+              style={styles.searchCloseBtn}
+            >
+              <Text style={styles.searchCloseText}>Đóng</Text>
+            </TouchableOpacity>
+          </View>
+
+          {searchQuery.trim().length > 0 && !searching && (
+            <View style={styles.searchResultsWrap}>
+              {searchResults.length === 0 ? (
+                <Text style={styles.searchEmptyText}>
+                  Không tìm thấy tin nhắn nào khớp "{searchQuery.trim()}"
+                </Text>
+              ) : (
+                searchResults.slice(0, 6).map((item) => (
+                  <TouchableOpacity
+                    key={item.id}
+                    style={styles.searchResultRow}
+                    onPress={() => {
+                      const idx = messages.findIndex((m) => m.id === item.id);
+                      setSearchOpen(false);
+                      setSearchQuery('');
+                      if (idx !== -1) {
+                        listRef.current?.scrollToIndex({
+                          index: idx,
+                          animated: true,
+                          viewPosition: 0.5,
+                        });
+                      }
+                    }}
+                  >
+                    <Text style={styles.searchResultSender} numberOfLines={1}>
+                      {item.senderName || 'Thành viên'} •{' '}
+                      {formatClockTime(item.createdAt)}
+                    </Text>
+                    <Text style={styles.searchResultText} numberOfLines={1}>
+                      {item.content}
+                    </Text>
+                  </TouchableOpacity>
+                ))
+              )}
+            </View>
+          )}
+        </View>
+      )}
 
       {/* Body + Input (Android windowSoftInputMode="adjustResize" tự co layout) */}
       <View style={styles.flex}>
@@ -482,17 +692,47 @@ export default function ChatDetailScreen() {
                   isLastOwnMessage={item.id === lastOwnMessageId}
                   onPressImage={(uri) => setPreviewImage(uri)}
                   onRetry={(msg) => retryMessage(conversationId, msg.id)}
+                  onLongPress={(msg) => setActionMessage(msg)}
+                  onToggleReaction={(msg, emoji) =>
+                    toggleMessageReaction(conversationId, msg.id, emoji)
+                  }
                 />
               </View>
             );
           }}
         />
 
+        {typingLabel ? (
+          <View style={styles.typingBar}>
+            <Text style={styles.typingText}>{typingLabel}</Text>
+          </View>
+        ) : null}
+
         <ChatInput
           disabled={Boolean(conversation.isBlocked)}
           disabledText="Bạn không thể gửi tin nhắn cho cuộc trò chuyện này."
+          replyingTo={replyingTo}
+          onCancelReply={() => setReplyingTo(null)}
+          editingMessage={editingMessage}
+          onCancelEdit={() => setEditingMessage(null)}
+          onSaveEdit={handleSaveEdit}
+          onTypingChange={(isTyping) => emitTyping(conversationId, isTyping)}
           onSendText={(text) => {
-            sendMessage({ conversationId, type: 'text', content: text });
+            const replyPreview = replyingTo
+              ? {
+                  id: replyingTo.id,
+                  senderName: replyingTo.senderName,
+                  content: replyingTo.content,
+                  type: replyingTo.type,
+                }
+              : undefined;
+            sendMessage({
+              conversationId,
+              type: 'text',
+              content: text,
+              replyTo: replyPreview,
+            });
+            setReplyingTo(null);
             scrollToEndSoon();
           }}
           onSendSticker={() => showComingSoon('Gửi Sticker')}
@@ -502,6 +742,95 @@ export default function ChatDetailScreen() {
           onSendVoice={() => showComingSoon('Ghi âm tin nhắn thoại')}
         />
       </View>
+
+      {/* Message Long-Press Actions & Quick Reactions */}
+      <Modal
+        visible={actionMessage !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setActionMessage(null)}
+      >
+        <Pressable
+          style={styles.actionOverlay}
+          onPress={() => setActionMessage(null)}
+        >
+          <Pressable
+            style={[
+              styles.actionSheet,
+              { paddingBottom: Math.max(insets.bottom, 18) + 8 },
+            ]}
+            onPress={() => {}}
+          >
+            <View style={styles.reactionBar}>
+              {QUICK_REACTIONS.map((emoji) => (
+                <TouchableOpacity
+                  key={emoji}
+                  style={styles.quickReactionBtn}
+                  onPress={() => {
+                    const target = actionMessage;
+                    setActionMessage(null);
+                    if (target && !target.id.startsWith('temp_')) {
+                      toggleMessageReaction(conversationId, target.id, emoji);
+                    }
+                  }}
+                >
+                  <Text style={styles.quickReactionEmoji}>{emoji}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            <TouchableOpacity
+              style={styles.actionRow}
+              onPress={() => {
+                const target = actionMessage;
+                setActionMessage(null);
+                if (target) {
+                  setEditingMessage(null);
+                  setReplyingTo(target);
+                }
+              }}
+            >
+              <Text style={styles.actionIcon}>↩️</Text>
+              <Text style={styles.actionText}>Trả lời</Text>
+            </TouchableOpacity>
+
+            {canEditActionMsg && (
+              <TouchableOpacity
+                style={styles.actionRow}
+                onPress={() => {
+                  const target = actionMessage;
+                  setActionMessage(null);
+                  if (target) {
+                    setReplyingTo(null);
+                    setEditingMessage(target);
+                  }
+                }}
+              >
+                <Text style={styles.actionIcon}>✏️</Text>
+                <Text style={styles.actionText}>Chỉnh sửa tin nhắn</Text>
+              </TouchableOpacity>
+            )}
+
+            {canRecallActionMsg && (
+              <TouchableOpacity
+                style={[styles.actionRow, styles.actionDanger]}
+                onPress={() => {
+                  const target = actionMessage;
+                  setActionMessage(null);
+                  if (target) {
+                    handleConfirmRecall(target);
+                  }
+                }}
+              >
+                <Text style={styles.actionIcon}>🗑️</Text>
+                <Text style={[styles.actionText, styles.actionDangerText]}>
+                  Thu hồi tin nhắn
+                </Text>
+              </TouchableOpacity>
+            )}
+          </Pressable>
+        </Pressable>
+      </Modal>
 
       {/* Fullscreen Image Lightbox */}
       <Modal
@@ -695,5 +1024,131 @@ const styles = StyleSheet.create({
   lightboxImg: {
     width: '92%',
     height: '72%',
+  },
+  // Search panel
+  searchPanel: {
+    backgroundColor: Theme.colors.surface,
+    borderBottomWidth: 1,
+    borderBottomColor: Theme.colors.border,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  searchBarRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  searchInput: {
+    flex: 1,
+    backgroundColor: Theme.colors.background,
+    borderRadius: Theme.radius.pill,
+    borderWidth: 1,
+    borderColor: Theme.colors.border,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    fontSize: 14,
+    color: Theme.colors.textPrimary,
+  },
+  searchCloseBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+  },
+  searchCloseText: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: Theme.colors.primaryDark,
+  },
+  searchResultsWrap: {
+    marginTop: 8,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: Theme.colors.divider,
+    paddingTop: 6,
+    gap: 4,
+  },
+  searchEmptyText: {
+    fontSize: 12.5,
+    color: Theme.colors.textSecondary,
+    paddingVertical: 6,
+    textAlign: 'center',
+  },
+  searchResultRow: {
+    paddingVertical: 7,
+    paddingHorizontal: 8,
+    borderRadius: 8,
+    backgroundColor: Theme.colors.background,
+  },
+  searchResultSender: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: Theme.colors.primaryDark,
+  },
+  searchResultText: {
+    fontSize: 13,
+    color: Theme.colors.textPrimary,
+    marginTop: 1,
+  },
+  // Typing indicator
+  typingBar: {
+    paddingHorizontal: 14,
+    paddingVertical: 5,
+    backgroundColor: Theme.colors.chatBackground,
+  },
+  typingText: {
+    fontSize: 12,
+    fontStyle: 'italic',
+    color: Theme.colors.primaryDark,
+    fontWeight: '500',
+  },
+  // Message action sheet
+  actionOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.35)',
+    justifyContent: 'flex-end',
+  },
+  actionSheet: {
+    backgroundColor: Theme.colors.surface,
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    paddingHorizontal: 16,
+    paddingTop: 14,
+    gap: 6,
+  },
+  reactionBar: {
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+    paddingVertical: 8,
+    marginBottom: 6,
+    backgroundColor: Theme.colors.background,
+    borderRadius: 16,
+  },
+  quickReactionBtn: {
+    padding: 6,
+  },
+  quickReactionEmoji: {
+    fontSize: 26,
+  },
+  actionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 12,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    gap: 12,
+  },
+  actionIcon: {
+    fontSize: 18,
+    width: 26,
+    textAlign: 'center',
+  },
+  actionText: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: Theme.colors.textPrimary,
+  },
+  actionDanger: {
+    backgroundColor: '#FFF5F5',
+  },
+  actionDangerText: {
+    color: Theme.colors.danger,
   },
 });

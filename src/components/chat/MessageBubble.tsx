@@ -3,6 +3,7 @@ import {
   Alert,
   Image,
   Linking,
+  Pressable,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -22,6 +23,8 @@ interface MessageBubbleProps {
   isLastOwnMessage: boolean;
   onPressImage?: (uri: string) => void;
   onRetry?: (message: Message) => void;
+  onLongPress?: (message: Message) => void;
+  onToggleReaction?: (message: Message, emoji: string) => void;
 }
 
 const WAVE_BARS = [8, 16, 12, 22, 14, 18, 10, 24, 16, 12, 20, 14, 10, 16, 12];
@@ -33,6 +36,8 @@ export default function MessageBubble({
   isLastOwnMessage,
   onPressImage,
   onRetry,
+  onLongPress,
+  onToggleReaction,
 }: MessageBubbleProps) {
   const myUserId = useAuthStore((s) => s.user?._id);
   const isMe =
@@ -123,7 +128,71 @@ export default function MessageBubble({
     );
   };
 
+  const renderReplyPreview = () => {
+    if (!message.replyTo || message.isRecalled) {
+      return null;
+    }
+    return (
+      <View style={styles.replyBox}>
+        <Text style={styles.replyAuthor} numberOfLines={1}>
+          {message.replyTo.senderName || 'Tin nhắn gốc'}
+        </Text>
+        <Text style={styles.replyContent} numberOfLines={1}>
+          {message.replyTo.content}
+        </Text>
+      </View>
+    );
+  };
+
+  const renderReactions = () => {
+    if (message.isRecalled || !message.reactions || message.reactions.length === 0) {
+      return null;
+    }
+    const myIdStr = myUserId ? String(myUserId) : CURRENT_USER_ID;
+    return (
+      <View style={[styles.reactionsRow, isMe && styles.reactionsRowMe]}>
+        {message.reactions.map((r) => {
+          const reactedByMe =
+            r.userIds.includes(myIdStr) || r.userIds.includes(CURRENT_USER_ID);
+          return (
+            <TouchableOpacity
+              key={r.emoji}
+              style={[
+                styles.reactionPill,
+                reactedByMe && styles.reactionPillActive,
+              ]}
+              onPress={() => onToggleReaction?.(message, r.emoji)}
+              activeOpacity={0.75}
+            >
+              <Text style={styles.reactionEmoji}>{r.emoji}</Text>
+              {r.userIds.length > 1 && (
+                <Text style={styles.reactionCount}>{r.userIds.length}</Text>
+              )}
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+    );
+  };
+
   const renderBody = () => {
+    if (message.isRecalled) {
+      return (
+        <View
+          style={[
+            styles.bubble,
+            styles.recalledBubble,
+            isMe ? styles.bubbleMe : styles.bubbleOther,
+          ]}
+        >
+          <Text style={styles.recalledText}>Tin nhắn đã được thu hồi</Text>
+          <Text style={[styles.timeText, isMe && styles.timeMe]}>
+            {formatClockTime(message.createdAt)}
+          </Text>
+        </View>
+      );
+    }
+
     switch (message.type) {
       case 'sticker':
         return (
@@ -366,8 +435,10 @@ export default function MessageBubble({
             {!isMe && isGroup && showSenderInfo && (
               <Text style={styles.senderName}>{message.senderName}</Text>
             )}
+            {renderReplyPreview()}
             <Text style={styles.messageText}>{message.content}</Text>
             <Text style={[styles.timeText, isMe && styles.timeMe]}>
+              {message.editedAt ? 'đã chỉnh sửa • ' : ''}
               {formatClockTime(message.createdAt)}
             </Text>
           </View>
@@ -395,7 +466,17 @@ export default function MessageBubble({
             message.type !== 'text' && (
               <Text style={styles.senderNameOutside}>{message.senderName}</Text>
             )}
-          {renderBody()}
+          <Pressable
+            delayLongPress={260}
+            onLongPress={() => {
+              if (!message.isRecalled && message.status !== 'sending') {
+                onLongPress?.(message);
+              }
+            }}
+          >
+            {renderBody()}
+          </Pressable>
+          {renderReactions()}
           {renderStatus()}
         </View>
       </View>
@@ -668,5 +749,64 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: Theme.colors.textSecondary,
     marginTop: 2,
+  },
+  // Recalled / Reply / Reactions
+  recalledBubble: {
+    opacity: 0.8,
+  },
+  recalledText: {
+    fontSize: 14,
+    fontStyle: 'italic',
+    color: Theme.colors.textMuted,
+  },
+  replyBox: {
+    borderLeftWidth: 3,
+    borderLeftColor: Theme.colors.primaryDark,
+    backgroundColor: 'rgba(46, 127, 217, 0.08)',
+    borderRadius: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    marginBottom: 6,
+  },
+  replyAuthor: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: Theme.colors.primaryDark,
+  },
+  replyContent: {
+    fontSize: 12.5,
+    color: Theme.colors.textSecondary,
+  },
+  reactionsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 4,
+    marginTop: 4,
+  },
+  reactionsRowMe: {
+    justifyContent: 'flex-end',
+  },
+  reactionPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: Theme.colors.surface,
+    borderRadius: Theme.radius.pill,
+    borderWidth: 1,
+    borderColor: Theme.colors.border,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    gap: 3,
+  },
+  reactionPillActive: {
+    backgroundColor: Theme.colors.primaryTint,
+    borderColor: Theme.colors.primary,
+  },
+  reactionEmoji: {
+    fontSize: 13,
+  },
+  reactionCount: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: Theme.colors.textSecondary,
   },
 });

@@ -35,6 +35,23 @@ export interface CallInfo {
   durationSec: number;
 }
 
+export interface MessageReaction {
+  emoji: string;
+  userIds: string[];
+}
+
+export interface ReplyPreview {
+  id: string;
+  senderName?: string;
+  content: string;
+  type?: MessageType;
+}
+
+export interface TypingUser {
+  userId: string;
+  displayName?: string;
+}
+
 export interface Message {
   id: string;
   conversationId: string;
@@ -44,6 +61,10 @@ export interface Message {
   content: string;
   createdAt: number; // epoch ms
   status: MessageStatus;
+  editedAt?: number;
+  isRecalled?: boolean;
+  reactions?: MessageReaction[];
+  replyTo?: ReplyPreview;
   // Optional payloads by type
   imageUrl?: string;
   imageType?: string;

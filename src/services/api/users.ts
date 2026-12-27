@@ -68,3 +68,11 @@ export const blockUser = (userId: string) =>
 // Bỏ chặn một người dùng
 export const unblockUser = (userId: string) =>
   api.delete(`/users/me/blocked/${userId}`);
+
+// Đăng ký FCM device token (tối đa 5 thiết bị/user)
+export const registerFcmToken = (token: string, platform: 'android' | 'ios') =>
+  api.post('/users/me/fcm-token', { token, platform });
+
+// Hủy FCM device token khi đăng xuất
+export const unregisterFcmToken = (token: string) =>
+  api.delete('/users/me/fcm-token', { data: { token } });

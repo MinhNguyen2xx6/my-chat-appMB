@@ -283,10 +283,18 @@ export default function ConversationListScreen() {
               }}
             >
               <Text style={styles.popoverIcon}>👥</Text>
-              <View style={styles.popoverCol}>
-                <Text style={styles.popoverText}>Tạo nhóm mới</Text>
-                <Text style={styles.devMiniLabel}>Đang phát triển</Text>
-              </View>
+              <Text style={styles.popoverText}>Tạo nhóm mới</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.popoverItem}
+              onPress={() => {
+                setShowAddMenu(false);
+                navigation.navigate('CallHistory');
+              }}
+            >
+              <Text style={styles.popoverIcon}>📞</Text>
+              <Text style={styles.popoverText}>Lịch sử cuộc gọi</Text>
             </TouchableOpacity>
 
             <TouchableOpacity

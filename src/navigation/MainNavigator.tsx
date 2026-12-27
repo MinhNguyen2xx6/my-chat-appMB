@@ -1,6 +1,7 @@
 import React from 'react';
 import { Modal } from 'react-native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import CallHistoryScreen from '../screens/call/CallHistoryScreen';
 import IncomingCallScreen from '../screens/call/IncomingCallScreen';
 import VideoCallScreen from '../screens/call/VideoCallScreen';
 import ChatDetailScreen from '../screens/chat/ChatDetailScreen';
@@ -35,6 +36,7 @@ export default function MainNavigator() {
         <Stack.Screen name="FriendRequests" component={FriendRequestsScreen} />
         <Stack.Screen name="AddFriend" component={AddFriendScreen} />
         <Stack.Screen name="CreateGroup" component={CreateGroupScreen} />
+        <Stack.Screen name="CallHistory" component={CallHistoryScreen} />
         <Stack.Screen name="EditProfile" component={EditProfileScreen} />
         <Stack.Screen
           name="AccountSecurity"

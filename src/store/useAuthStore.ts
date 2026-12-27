@@ -7,6 +7,7 @@ import api, {
 } from '../services/api/client';
 import * as authApi from '../services/api/auth';
 import * as usersApi from '../services/api/users';
+import { unregisterFcmOnSignOut } from '../services/fcm';
 import { disconnectSocket } from '../services/socket';
 import { useChatStore } from './useChatStore';
 import { getRefreshToken, clearTokens } from '../utils/storage';
@@ -172,6 +173,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   signOut: async () => {
     const prevUserId = get().user?._id;
+    await unregisterFcmOnSignOut();
     disconnectSocket();
     await authApi.signOut();
     clearCachedUser();

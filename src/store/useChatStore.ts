@@ -93,6 +93,9 @@ export interface SendMessagePayload {
   fileSize?: string;
   fileSizeBytes?: number;
   fileExt?: string;
+  stickerId?: string;
+  stickerPackId?: string;
+  stickerUrl?: string;
   stickerEmoji?: string;
   stickerLabel?: string;
   voiceDurationSec?: number;
@@ -572,6 +575,17 @@ const mapBackendMessage = (m: any, currentUserId?: string): Message => {
     fileSizeBytes: isRecalled ? undefined : att.size,
     fileExt: isRecalled ? undefined : extractFileExt(att.fileName, att.mimeType),
     voiceDurationSec: isRecalled ? undefined : att.duration,
+    stickerId: isRecalled ? undefined : m.sticker?.id || m.stickerId,
+    stickerPackId: isRecalled ? undefined : m.sticker?.packId || m.stickerPackId,
+    stickerUrl: isRecalled
+      ? undefined
+      : resolveMediaUrl(m.sticker?.url || m.stickerUrl),
+    stickerEmoji: isRecalled ? undefined : m.sticker?.emoji || m.stickerEmoji,
+    stickerLabel: isRecalled ? undefined : m.sticker?.label || m.stickerLabel,
+    locationName: isRecalled ? undefined : m.location?.name || m.locationName,
+    locationAddress: isRecalled
+      ? undefined
+      : m.location?.address || m.locationAddress,
     editedAt: m.editedAt ? new Date(m.editedAt).getTime() : undefined,
     isRecalled,
     reactions: normalizeReactions(m.reactions),
@@ -1385,7 +1399,16 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
   },
 
   sendMessage: async (payload) => {
-    const supported: MessageType[] = ['text', 'image', 'file', 'video', 'audio', 'voice'];
+    const supported: MessageType[] = [
+      'text',
+      'image',
+      'file',
+      'video',
+      'audio',
+      'voice',
+      'sticker',
+      'location',
+    ];
     if (!supported.includes(payload.type)) {
       return;
     }
@@ -1400,11 +1423,17 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
           ? `[Video] ${payload.fileName || ''}`.trim()
           : payload.type === 'voice' || payload.type === 'audio'
             ? '[Tin nhắn thoại]'
-            : payload.type === 'file'
-              ? payload.fileName
-                ? `[Tệp] ${payload.fileName}`
-                : '[Tệp đính kèm]'
-              : payload.content;
+            : payload.type === 'sticker'
+              ? payload.stickerLabel
+                ? `[Sticker] ${payload.stickerLabel}`
+                : '[Sticker]'
+              : payload.type === 'location'
+                ? `📍 ${payload.locationName || 'Vị trí'}`
+                : payload.type === 'file'
+                  ? payload.fileName
+                    ? `[Tệp] ${payload.fileName}`
+                    : '[Tệp đính kèm]'
+                  : payload.content;
 
     const optimisticMsg: Message = {
       id: tempId,
@@ -1427,6 +1456,9 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
       fileSizeBytes: payload.fileSizeBytes,
       fileExt:
         payload.fileExt || extractFileExt(payload.fileName, payload.mimeType),
+      stickerId: payload.stickerId,
+      stickerPackId: payload.stickerPackId,
+      stickerUrl: payload.stickerUrl,
       stickerEmoji: payload.stickerEmoji,
       stickerLabel: payload.stickerLabel,
       voiceDurationSec: payload.voiceDurationSec,
@@ -1502,6 +1534,20 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
           payload.conversationId,
           formData,
         );
+        data = res.data;
+      } else if (payload.type === 'sticker') {
+        const res = await convApi.sendStickerMessage(payload.conversationId, {
+          stickerId: payload.stickerId,
+          packId: payload.stickerPackId,
+          emoji: payload.stickerEmoji,
+          label: payload.stickerLabel,
+        });
+        data = res.data;
+      } else if (payload.type === 'location') {
+        const res = await convApi.sendLocationMessage(payload.conversationId, {
+          name: payload.locationName || 'Vị trí đã chia sẻ',
+          address: payload.locationAddress || '',
+        });
         data = res.data;
       } else {
         const res = await convApi.sendTextMessage(

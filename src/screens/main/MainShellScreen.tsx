@@ -13,6 +13,7 @@ import { useAuthStore } from '../../store/useAuthStore';
 import { useChatStore } from '../../store/useChatStore';
 import { MainTabKey } from '../../types';
 import ConversationListScreen from './ConversationListScreen';
+import DiscoverScreen from './DiscoverScreen';
 import FriendsScreen from './FriendsScreen';
 import ProfileScreen from './ProfileScreen';
 import TimelineScreen from './TimelineScreen';
@@ -27,6 +28,7 @@ interface TabConfig {
 const TABS: TabConfig[] = [
   { key: 'messages', label: 'Tin nhắn', icon: '💬', activeIcon: '💬' },
   { key: 'contacts', label: 'Danh bạ', icon: '📒', activeIcon: '📒' },
+  { key: 'discover', label: 'Khám phá', icon: '🧭', activeIcon: '🧭' },
   { key: 'timeline', label: 'Nhật ký', icon: '🕒', activeIcon: '🕒' },
   { key: 'profile', label: 'Cá nhân', icon: '👤', activeIcon: '👤' },
 ];
@@ -38,6 +40,7 @@ export default function MainShellScreen() {
   const [mountedTabs, setMountedTabs] = useState<Record<MainTabKey, boolean>>({
     messages: true,
     contacts: false,
+    discover: false,
     timeline: false,
     profile: false,
   });
@@ -107,6 +110,16 @@ export default function MainShellScreen() {
             ]}
           >
             <FriendsScreen />
+          </View>
+        )}
+        {mountedTabs.discover && (
+          <View
+            style={[
+              styles.tabPane,
+              activeTab !== 'discover' && styles.tabPaneHidden,
+            ]}
+          >
+            <DiscoverScreen />
           </View>
         )}
         {mountedTabs.timeline && (

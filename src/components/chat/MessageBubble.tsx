@@ -197,11 +197,23 @@ export default function MessageBubble({
       case 'sticker':
         return (
           <View style={styles.stickerBox}>
-            <Text style={styles.stickerEmoji}>{message.stickerEmoji ?? '😊'}</Text>
+            {message.stickerUrl ? (
+              <Image
+                source={{ uri: message.stickerUrl }}
+                style={styles.stickerImg}
+                resizeMode="contain"
+              />
+            ) : (
+              <Text style={styles.stickerEmoji}>
+                {message.stickerEmoji ?? '😊'}
+              </Text>
+            )}
             {message.stickerLabel && (
               <Text style={styles.stickerLabel}>{message.stickerLabel}</Text>
             )}
-            <Text style={styles.stickerTime}>{formatClockTime(message.createdAt)}</Text>
+            <Text style={styles.stickerTime}>
+              {formatClockTime(message.createdAt)}
+            </Text>
           </View>
         );
 
@@ -599,6 +611,10 @@ const styles = StyleSheet.create({
   stickerEmoji: {
     fontSize: 64,
     lineHeight: 74,
+  },
+  stickerImg: {
+    width: 112,
+    height: 112,
   },
   stickerLabel: {
     fontSize: 12,

@@ -22,6 +22,8 @@ const loadMessaging = (): MessagingModule | null => {
   }
 };
 
+export const isFcmAvailable = (): boolean => loadMessaging() !== null;
+
 const requestNotificationPermission = async (
   messaging: MessagingModule,
 ): Promise<boolean> => {

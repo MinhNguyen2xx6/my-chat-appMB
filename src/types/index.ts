@@ -55,6 +55,7 @@ export interface TypingUser {
 
 export interface Message {
   id: string;
+  clientMessageId?: string;
   conversationId: string;
   senderId: string;
   senderName: string;

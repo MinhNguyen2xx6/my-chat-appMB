@@ -82,6 +82,7 @@ const formatLastSeenText = (isOnline: boolean, lastSeenAt?: string): string => {
 
 export interface SendMessagePayload {
   conversationId: string;
+  clientMessageId?: string;
   type: MessageType;
   content: string;
   imageUrl?: string;
@@ -561,6 +562,7 @@ const mapBackendMessage = (m: any, currentUserId?: string): Message => {
 
   return {
     id: String(m._id),
+    clientMessageId: m.clientMessageId ? String(m.clientMessageId) : undefined,
     conversationId: String(m.conversation),
     senderId,
     senderName,
@@ -939,10 +941,16 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
         set((s) => {
           // Giữ lại các tin nhắn tạm đang gửi (sending) hoặc lỗi (failed) chưa có trên server
           const serverIdSet = new Set(uniqueMessages.map((m) => m.id));
+          const serverClientIdSet = new Set(
+            uniqueMessages
+              .map((m) => m.clientMessageId)
+              .filter((cid): cid is string => Boolean(cid)),
+          );
           const pendingLocal = (s.messagesByConversation[convId] ?? []).filter(
             (m) =>
               (m.status === 'failed' || m.status === 'sending') &&
-              !serverIdSet.has(m.id),
+              !serverIdSet.has(m.id) &&
+              !(m.clientMessageId && serverClientIdSet.has(m.clientMessageId)),
           );
           return {
             messagesByConversation: {
@@ -1415,6 +1423,9 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
 
     const myId = useAuthStore.getState().user?._id || CURRENT_USER_ID;
     const tempId = makeTempId();
+    const clientMessageId =
+      payload.clientMessageId ||
+      `cmsg_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
     const now = Date.now();
     const previewText =
       payload.type === 'image'
@@ -1437,6 +1448,7 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
 
     const optimisticMsg: Message = {
       id: tempId,
+      clientMessageId,
       conversationId: payload.conversationId,
       senderId: myId,
       senderName: 'Bạn',
@@ -1497,6 +1509,7 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
       let data: any;
       if (payload.type === 'image' && payload.imageUrl) {
         const formData = new FormData();
+        formData.append('clientMessageId', clientMessageId);
         formData.append('image', {
           uri: payload.imageUrl,
           type: payload.imageType || 'image/jpeg',
@@ -1515,6 +1528,7 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
         payload.fileUrl
       ) {
         const formData = new FormData();
+        formData.append('clientMessageId', clientMessageId);
         const kind =
           payload.type === 'video'
             ? 'video'
@@ -1541,12 +1555,14 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
           packId: payload.stickerPackId,
           emoji: payload.stickerEmoji,
           label: payload.stickerLabel,
+          clientMessageId,
         });
         data = res.data;
       } else if (payload.type === 'location') {
         const res = await convApi.sendLocationMessage(payload.conversationId, {
           name: payload.locationName || 'Vị trí đã chia sẻ',
           address: payload.locationAddress || '',
+          clientMessageId,
         });
         data = res.data;
       } else {
@@ -1554,6 +1570,7 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
           payload.conversationId,
           payload.content,
           payload.replyTo?.id,
+          clientMessageId,
         );
         data = res.data;
       }
@@ -1633,6 +1650,7 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
 
     await get().sendMessage({
       conversationId,
+      clientMessageId: target.clientMessageId,
       type: target.type,
       content: target.content,
       imageUrl: target.imageUrl,
@@ -1644,7 +1662,15 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
       fileSize: target.fileSize,
       fileSizeBytes: target.fileSizeBytes,
       fileExt: target.fileExt,
+      stickerId: target.stickerId,
+      stickerPackId: target.stickerPackId,
+      stickerUrl: target.stickerUrl,
+      stickerEmoji: target.stickerEmoji,
+      stickerLabel: target.stickerLabel,
+      locationName: target.locationName,
+      locationAddress: target.locationAddress,
       voiceDurationSec: target.voiceDurationSec,
+      replyTo: target.replyTo,
     });
   },
 
@@ -1898,7 +1924,15 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
 
     set((state) => {
       const list = state.messagesByConversation[conversationId] ?? [];
-      if (list.some((m) => m.id === msg.id)) {
+      if (
+        list.some(
+          (m) =>
+            m.id === msg.id ||
+            (msg.clientMessageId &&
+              m.clientMessageId === msg.clientMessageId &&
+              !m.id.startsWith('temp_')),
+        )
+      ) {
         return state;
       }
 
@@ -1906,14 +1940,15 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
       const tempIndex = list.findIndex(
         (m) =>
           m.id.startsWith('temp_') &&
-          m.status === 'sending' &&
-          m.senderId === msg.senderId &&
-          m.type === msg.type &&
-          (m.type === 'image' ||
-            m.type === 'file' ||
-            m.type === 'video' ||
-            m.type === 'voice' ||
-            m.content === msg.content),
+          ((msg.clientMessageId && m.clientMessageId === msg.clientMessageId) ||
+            (m.status === 'sending' &&
+              m.senderId === msg.senderId &&
+              m.type === msg.type &&
+              (m.type === 'image' ||
+                m.type === 'file' ||
+                m.type === 'video' ||
+                m.type === 'voice' ||
+                m.content === msg.content))),
       );
 
       let nextList: Message[];

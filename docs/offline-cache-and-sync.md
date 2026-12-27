@@ -29,7 +29,8 @@ Mở app
 ## 2. Thành phần & Trách nhiệm
 
 ### 2.1. Tầng lưu trữ MMKV — `src/utils/cache.ts`
-- Khởi tạo instance `createMMKV({ id: 'mychat-cache' })` (chuẩn `react-native-mmkv` v4, có fallback in-memory nếu môi trường test không nạp được native module).
+- Khởi tạo instance `new MMKV({ id: 'mychat-cache' })` (chuẩn `react-native-mmkv` v2 `^2.12.2`, có fallback in-memory nếu môi trường test không nạp được native module).
+- **Bảo mật dữ liệu cục bộ**: Tự động kích hoạt mã hóa at-rest bằng `instance.recrypt(key)` với khóa lưu trong Keychain/Keystore (`getOrCreateCacheEncryptionKey`), kết hợp `android:allowBackup="false"` trong `AndroidManifest.xml`.
 - **Auth cache** (`auth_user`):
   - `getCachedUser()`, `saveCachedUser(user)`, `clearCachedUser()`.
 - **Chat cache theo `userId`** (`chat_cache:<userId>`, `CACHE_VERSION = 1`):

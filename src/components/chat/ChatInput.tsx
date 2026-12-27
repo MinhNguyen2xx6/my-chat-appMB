@@ -249,17 +249,22 @@ export default function ChatInput({
   const handleStartRecord = async () => {
     setDrawer('none');
     Keyboard.dismiss();
-    setRecordSec(0);
-    setIsRecording(true);
+    const rec = loadAudioRecorder();
+    if (!rec?.startRecorder) {
+      // Không chạy bộ đếm giả nếu thiết bị chưa liên kết module thu âm native
+      onSendVoice(0, undefined);
+      return;
+    }
     try {
-      const rec = loadAudioRecorder();
-      if (rec?.startRecorder) {
-        recorderRef.current = rec;
-        await rec.startRecorder();
-      }
+      recorderRef.current = rec;
+      await rec.startRecorder();
     } catch {
       recorderRef.current = null;
+      onSendVoice(0, undefined);
+      return;
     }
+    setRecordSec(0);
+    setIsRecording(true);
     if (recordTimerRef.current) {
       clearInterval(recordTimerRef.current);
     }

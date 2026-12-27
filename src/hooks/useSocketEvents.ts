@@ -1,6 +1,10 @@
 import { useEffect } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
 import {
+  isAuthError,
+  refreshAccessToken,
+} from '../services/api/client';
+import {
   connectSocket,
   disconnectSocket,
   refreshSocketAuth,
@@ -37,15 +41,51 @@ export const useSocketEvents = () => {
       return;
     }
 
+    let syncJitterTimer: ReturnType<typeof setTimeout> | null = null;
+    let refreshingOnSocketAuth = false;
+
     const onConnect = () => {
       useAuthStore.setState({ isOffline: false });
-      // Khi có mạng / socket kết nối lại -> đồng bộ hội thoại, khôi phục cuộc gọi & kiểm tra cuộc gọi chờ
-      useChatStore.getState().syncAll();
+      // Chống reconnect storm khi server restart: rải ngẫu nhiên syncAll 0..1500ms
+      if (syncJitterTimer) {
+        clearTimeout(syncJitterTimer);
+      }
+      const jitterMs = Math.floor(Math.random() * 1500);
+      syncJitterTimer = setTimeout(() => {
+        syncJitterTimer = null;
+        useChatStore.getState().syncAll();
+        useCallStore.getState().checkPendingCall();
+      }, jitterMs);
       useCallStore.getState().resumeCallIfActive();
-      useCallStore.getState().checkPendingCall();
     };
 
-    const onConnectError = () => {
+    const onConnectError = (err?: any) => {
+      const msg = String(err?.message || '').toLowerCase();
+      const isUnauthorized =
+        msg.includes('unauthorized') ||
+        msg.includes('jwt') ||
+        msg.includes('token') ||
+        msg.includes('401') ||
+        msg.includes('403') ||
+        msg.includes('expired');
+
+      if (isUnauthorized && !refreshingOnSocketAuth) {
+        refreshingOnSocketAuth = true;
+        refreshAccessToken()
+          .then(() => {
+            refreshSocketAuth();
+          })
+          .catch((refreshErr) => {
+            if (!isAuthError(refreshErr)) {
+              useAuthStore.setState({ isOffline: true });
+            }
+          })
+          .finally(() => {
+            refreshingOnSocketAuth = false;
+          });
+        return;
+      }
+
       useAuthStore.setState({ isOffline: true });
     };
 
@@ -271,6 +311,9 @@ export const useSocketEvents = () => {
     socket.on('backup:cancelled', onBackupCancelled);
 
     return () => {
+      if (syncJitterTimer) {
+        clearTimeout(syncJitterTimer);
+      }
       socket.off('connect', onConnect);
       socket.off('connect_error', onConnectError);
       socket.off('message:new', onNewMessage);

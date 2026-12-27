@@ -34,6 +34,7 @@ interface SimpleStorage {
   set: (key: string, value: string) => void;
   remove: (key: string) => void;
   clearAll: () => void;
+  recrypt?: (key: string | undefined) => void;
 }
 
 const createFallbackStorage = (): SimpleStorage => {
@@ -68,6 +69,9 @@ const getStorage = (): SimpleStorage => {
       },
       clearAll: () => {
         instance.clearAll();
+      },
+      recrypt: (key) => {
+        instance.recrypt(key);
       },
     };
   } catch (err) {
@@ -272,6 +276,20 @@ export const clearCachedChatData = (userId?: string): void => {
     }
   } catch {
     // ignore
+  }
+};
+
+let cacheEncrypted = false;
+
+export const enableCacheEncryption = (key: string | null): void => {
+  if (!key || cacheEncrypted) {
+    return;
+  }
+  try {
+    getStorage().recrypt?.(key);
+    cacheEncrypted = true;
+  } catch {
+    // Bỏ qua nếu môi trường test dùng fallback RAM
   }
 };
 

@@ -130,16 +130,34 @@ class WebRtcService {
     return pc;
   }
 
-  async createOffer(): Promise<any> {
+  async createOffer(options?: { iceRestart?: boolean }): Promise<any> {
     if (!this.pc) {
       throw new Error('PeerConnection chưa được khởi tạo');
     }
     const offer = await this.pc.createOffer({
       offerToReceiveAudio: true,
       offerToReceiveVideo: true,
+      ...(options?.iceRestart ? { iceRestart: true } : {}),
     } as any);
     await this.pc.setLocalDescription(offer);
     return offer;
+  }
+
+  async restartIce(): Promise<any | null> {
+    if (!this.pc) {
+      return null;
+    }
+    try {
+      if (typeof (this.pc as any).restartIce === 'function') {
+        (this.pc as any).restartIce();
+      }
+      return await this.createOffer({ iceRestart: true });
+    } catch (err) {
+      if (__DEV__) {
+        console.warn('[webrtc] Lỗi restartIce:', err);
+      }
+      return null;
+    }
   }
 
   async handleOffer(sdp: any): Promise<any> {

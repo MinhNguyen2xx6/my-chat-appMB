@@ -18,12 +18,14 @@ import { RouteProp, useNavigation, useRoute } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { launchImageLibrary } from 'react-native-image-picker';
+import DocumentPicker from 'react-native-document-picker';
 import ChatInput from '../../components/chat/ChatInput';
 import MessageBubble from '../../components/chat/MessageBubble';
 import Avatar from '../../components/common/Avatar';
 import { Theme } from '../../config/theme';
 import { CURRENT_USER_ID, useChatStore } from '../../store/useChatStore';
 import { useAuthStore } from '../../store/useAuthStore';
+import { useCallStore } from '../../store/useCallStore';
 import { MainStackParamList, Message } from '../../types';
 import { formatDateSeparator, isSameCalendarDay } from '../../utils/formatDate';
 
@@ -203,6 +205,91 @@ export default function ChatDetailScreen() {
     }
   };
 
+  const handlePickAndSendFile = async () => {
+    try {
+      const picked = await DocumentPicker.pickSingle({
+        type: [DocumentPicker.types.allFiles],
+        copyTo: 'cachesDirectory',
+      });
+      const uri = picked.fileCopyUri || picked.uri;
+      if (!uri) {
+        return;
+      }
+
+      const mime = (picked.type || '').toLowerCase();
+      const name = picked.name || `file_${Date.now()}`;
+      const sizeBytes = picked.size ?? undefined;
+
+      if (mime.startsWith('image/')) {
+        sendMessage({
+          conversationId,
+          type: 'image',
+          content: '[Hình ảnh]',
+          imageUrl: uri,
+          imageType: picked.type || 'image/jpeg',
+          imageFileName: name,
+        });
+      } else if (mime.startsWith('video/')) {
+        sendMessage({
+          conversationId,
+          type: 'video',
+          content: `[Video] ${name}`,
+          fileUrl: uri,
+          mimeType: picked.type || 'video/mp4',
+          fileName: name,
+          fileSizeBytes: sizeBytes,
+        });
+      } else if (mime.startsWith('audio/')) {
+        sendMessage({
+          conversationId,
+          type: 'voice',
+          content: `[Âm thanh] ${name}`,
+          fileUrl: uri,
+          mimeType: picked.type || 'audio/mpeg',
+          fileName: name,
+          fileSizeBytes: sizeBytes,
+        });
+      } else {
+        sendMessage({
+          conversationId,
+          type: 'file',
+          content: `[Tệp] ${name}`,
+          fileUrl: uri,
+          mimeType: picked.type || 'application/octet-stream',
+          fileName: name,
+          fileSizeBytes: sizeBytes,
+        });
+      }
+      scrollToEndSoon();
+    } catch (err: any) {
+      if (DocumentPicker.isCancel(err)) {
+        return;
+      }
+      Alert.alert('Lỗi', 'Không thể chọn tệp từ thiết bị.');
+    }
+  };
+
+  const handleStartCall = (mediaType: 'audio' | 'video') => {
+    if (!conversation) return;
+    if (conversation.isGroup) {
+      Alert.alert(
+        'Chưa hỗ trợ gọi nhóm',
+        'Hiện tại MyChat chỉ hỗ trợ gọi thoại và gọi video 1-1.',
+      );
+      return;
+    }
+    const peerMember = conversation.members[0];
+    useCallStore.getState().startCall({
+      conversationId: conversation.id,
+      mediaType,
+      peer: {
+        id: peerMember?.id || '',
+        name: conversation.name,
+        avatarUrl: conversation.avatarUrl,
+      },
+    });
+  };
+
   if (!conversation) {
     if (loadingConv) {
       return (
@@ -281,23 +368,27 @@ export default function ChatDetailScreen() {
         </TouchableOpacity>
 
         <View style={styles.headerActions}>
-          <TouchableOpacity
-            style={styles.headerActionBtn}
-            onPress={() => showComingSoon('Gọi thoại')}
-            hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
-            accessibilityLabel="Gọi thoại (Đang phát triển)"
-          >
-            <Text style={styles.headerActionIcon}>📞</Text>
-          </TouchableOpacity>
+          {!conversation.isGroup && (
+            <>
+              <TouchableOpacity
+                style={styles.headerActionBtn}
+                onPress={() => handleStartCall('audio')}
+                hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+                accessibilityLabel="Gọi thoại 1-1"
+              >
+                <Text style={styles.headerActionIcon}>📞</Text>
+              </TouchableOpacity>
 
-          <TouchableOpacity
-            style={styles.headerActionBtn}
-            onPress={() => showComingSoon('Gọi video')}
-            hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
-            accessibilityLabel="Gọi video (Đang phát triển)"
-          >
-            <Text style={styles.headerActionIcon}>📹</Text>
-          </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.headerActionBtn}
+                onPress={() => handleStartCall('video')}
+                hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+                accessibilityLabel="Gọi video 1-1"
+              >
+                <Text style={styles.headerActionIcon}>📹</Text>
+              </TouchableOpacity>
+            </>
+          )}
 
           <TouchableOpacity
             style={styles.headerActionBtn}
@@ -406,7 +497,7 @@ export default function ChatDetailScreen() {
           }}
           onSendSticker={() => showComingSoon('Gửi Sticker')}
           onSendImage={handlePickAndSendImage}
-          onSendFile={() => showComingSoon('Gửi tài liệu')}
+          onSendFile={handlePickAndSendFile}
           onSendLocation={() => showComingSoon('Chia sẻ vị trí')}
           onSendVoice={() => showComingSoon('Ghi âm tin nhắn thoại')}
         />

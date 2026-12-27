@@ -18,12 +18,56 @@ import { resolveMediaUrl } from '../../utils/url';
 
 type NavProp = NativeStackNavigationProp<MainStackParamList>;
 
-const SETTINGS_ITEMS = [
-  { id: 'cloud', icon: '☁️', title: 'Cloud của tôi', subtitle: 'Lưu trữ tin nhắn và tệp quan trọng' },
-  { id: 'storage', icon: '💾', title: 'Dung lượng và dữ liệu', subtitle: 'Quản lý bộ nhớ đệm và tải xuống' },
-  { id: 'security', icon: '🛡️', title: 'Tài khoản và bảo mật', subtitle: 'Mật khẩu, thiết bị đã đăng nhập' },
-  { id: 'privacy', icon: '🔒', title: 'Quyền riêng tư', subtitle: 'Hiển thị trạng thái online, lời mời kết bạn' },
-  { id: 'theme', icon: '🎨', title: 'Giao diện & Ngôn ngữ', subtitle: 'Xanh Pastel • Tiếng Việt' },
+const SETTINGS_ITEMS: Array<{
+  id: string;
+  icon: string;
+  title: string;
+  subtitle: string;
+  route?: 'EditProfile' | 'AccountSecurity' | 'BlockedUsers';
+  inDev?: boolean;
+}> = [
+  {
+    id: 'profile',
+    icon: '✏️',
+    title: 'Chỉnh sửa hồ sơ',
+    subtitle: 'Ảnh đại diện, tên hiển thị, giới thiệu, SĐT',
+    route: 'EditProfile',
+  },
+  {
+    id: 'security',
+    icon: '🛡️',
+    title: 'Tài khoản và bảo mật',
+    subtitle: 'Đổi mật khẩu, thiết bị đã đăng nhập',
+    route: 'AccountSecurity',
+  },
+  {
+    id: 'privacy',
+    icon: '🔒',
+    title: 'Quyền riêng tư',
+    subtitle: 'Quản lý danh sách chặn người dùng',
+    route: 'BlockedUsers',
+  },
+  {
+    id: 'cloud',
+    icon: '☁️',
+    title: 'Cloud của tôi',
+    subtitle: 'Lưu trữ tin nhắn và tệp quan trọng',
+    inDev: true,
+  },
+  {
+    id: 'storage',
+    icon: '💾',
+    title: 'Dung lượng và dữ liệu',
+    subtitle: 'Quản lý bộ nhớ đệm và tải xuống',
+    inDev: true,
+  },
+  {
+    id: 'theme',
+    icon: '🎨',
+    title: 'Giao diện & Ngôn ngữ',
+    subtitle: 'Xanh Pastel • Tiếng Việt',
+    inDev: true,
+  },
 ];
 
 export default function ProfileScreen() {
@@ -54,13 +98,8 @@ export default function ProfileScreen() {
         <Text style={styles.headerTitle}>Cá nhân</Text>
         <TouchableOpacity
           style={styles.headerBtn}
-          onPress={() =>
-            Alert.alert(
-              'Đang phát triển',
-              'Trang cài đặt nâng cao đang được phát triển.',
-            )
-          }
-          accessibilityLabel="Cài đặt (Đang phát triển)"
+          onPress={() => navigation.navigate('AccountSecurity')}
+          accessibilityLabel="Tài khoản và bảo mật"
         >
           <Text style={styles.headerBtnIcon}>⚙️</Text>
         </TouchableOpacity>
@@ -74,12 +113,7 @@ export default function ProfileScreen() {
         <TouchableOpacity
           style={styles.profileCard}
           activeOpacity={0.85}
-          onPress={() =>
-            Alert.alert(
-              displayName,
-              `${username}\n${user?.email || 'Chưa cập nhật email'}`,
-            )
-          }
+          onPress={() => navigation.navigate('EditProfile')}
         >
           <Avatar
             name={displayName}
@@ -88,8 +122,17 @@ export default function ProfileScreen() {
             isOnline
           />
           <View style={styles.profileInfo}>
-            <Text style={styles.profileName}>{displayName}</Text>
-            <Text style={styles.profileSub}>{username}</Text>
+            <Text style={styles.profileName} numberOfLines={1}>
+              {displayName}
+            </Text>
+            <Text style={styles.profileSub} numberOfLines={1}>
+              {username}
+            </Text>
+            {user?.bio ? (
+              <Text style={styles.profileBio} numberOfLines={1}>
+                {user.bio}
+              </Text>
+            ) : null}
           </View>
           <TouchableOpacity
             style={styles.qrPill}
@@ -110,12 +153,16 @@ export default function ProfileScreen() {
                 styles.menuRow,
                 idx < SETTINGS_ITEMS.length - 1 && styles.menuDivider,
               ]}
-              onPress={() =>
-                Alert.alert(
-                  'Đang phát triển',
-                  `Tính năng "${item.title}" hiện đang được phát triển và sẽ sớm ra mắt.`,
-                )
-              }
+              onPress={() => {
+                if (item.route) {
+                  navigation.navigate(item.route);
+                } else {
+                  Alert.alert(
+                    'Đang phát triển',
+                    `Tính năng "${item.title}" hiện đang được phát triển và sẽ sớm ra mắt.`,
+                  );
+                }
+              }}
             >
               <View style={styles.menuIconWrap}>
                 <Text style={styles.menuIcon}>{item.icon}</Text>
@@ -123,9 +170,11 @@ export default function ProfileScreen() {
               <View style={styles.menuBody}>
                 <View style={styles.menuTitleRow}>
                   <Text style={styles.menuTitle}>{item.title}</Text>
-                  <View style={styles.devBadge}>
-                    <Text style={styles.devBadgeText}>Đang phát triển</Text>
-                  </View>
+                  {item.inDev && (
+                    <View style={styles.devBadge}>
+                      <Text style={styles.devBadgeText}>Đang phát triển</Text>
+                    </View>
+                  )}
                 </View>
                 <Text style={styles.menuSubtitle}>{item.subtitle}</Text>
               </View>
@@ -201,6 +250,11 @@ const styles = StyleSheet.create({
   profileSub: {
     fontSize: 13.5,
     color: Theme.colors.textSecondary,
+    marginTop: 2,
+  },
+  profileBio: {
+    fontSize: 12.5,
+    color: Theme.colors.textMuted,
     marginTop: 2,
   },
   qrPill: {

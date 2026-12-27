@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   Alert,
   Image,
+  Linking,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -58,6 +59,26 @@ export default function MessageBubble({
       setVoiceProgress(0);
     }
   }, [isPlayingVoice, voiceProgress, duration]);
+
+  const openMediaUrl = (url?: string, title?: string) => {
+    if (!url) {
+      Alert.alert(title || 'Tệp đính kèm', 'Tệp đang tải lên hoặc chưa sẵn sàng.');
+      return;
+    }
+    Linking.openURL(url).catch(() =>
+      Alert.alert('Không thể mở tệp', 'Thiết bị chưa có ứng dụng hỗ trợ định dạng này.'),
+    );
+  };
+
+  if (message.type === 'system') {
+    return (
+      <View style={styles.systemWrap}>
+        <View style={styles.systemPill}>
+          <Text style={styles.systemText}>{message.content}</Text>
+        </View>
+      </View>
+    );
+  }
 
   const renderStatus = () => {
     if (!isMe) {
@@ -145,12 +166,7 @@ export default function MessageBubble({
         return (
           <TouchableOpacity
             activeOpacity={0.8}
-            onPress={() =>
-              Alert.alert(
-                'Tệp đính kèm',
-                `${message.fileName ?? 'Tài liệu'} (${message.fileSize ?? '1.0 MB'})`,
-              )
-            }
+            onPress={() => openMediaUrl(message.fileUrl, message.fileName)}
             style={[styles.bubble, isMe ? styles.bubbleMe : styles.bubbleOther]}
           >
             <View style={styles.fileRow}>
@@ -159,10 +175,11 @@ export default function MessageBubble({
               </View>
               <View style={styles.fileMeta}>
                 <Text style={styles.fileName} numberOfLines={2}>
-                  {message.fileName ?? 'Tai_lieu.pdf'}
+                  {message.fileName ?? 'Tài liệu đính kèm'}
                 </Text>
                 <Text style={styles.fileSize}>
-                  {message.fileSize ?? '1.2 MB'} • Nhấn để xem
+                  {message.fileSize ? `${message.fileSize} • ` : ''}
+                  {message.status === 'sending' ? 'Đang tải lên...' : 'Nhấn để mở / tải'}
                 </Text>
               </View>
             </View>
@@ -172,7 +189,88 @@ export default function MessageBubble({
           </TouchableOpacity>
         );
 
-      case 'voice': {
+      case 'video':
+        return (
+          <TouchableOpacity
+            activeOpacity={0.85}
+            onPress={() => openMediaUrl(message.fileUrl, message.fileName || 'Video')}
+            style={[styles.bubble, isMe ? styles.bubbleMe : styles.bubbleOther]}
+          >
+            <View style={styles.fileRow}>
+              <View style={[styles.fileIconBadge, { backgroundColor: '#0284C7' }]}>
+                <Text style={{ fontSize: 18 }}>🎬</Text>
+              </View>
+              <View style={styles.fileMeta}>
+                <Text style={styles.fileName} numberOfLines={2}>
+                  {message.fileName || 'Video đính kèm'}
+                </Text>
+                <Text style={styles.fileSize}>
+                  {message.fileSize ? `${message.fileSize} • ` : ''}
+                  {message.status === 'sending' ? 'Đang tải lên...' : 'Nhấn để xem video'}
+                </Text>
+              </View>
+            </View>
+            <Text style={[styles.timeText, isMe && styles.timeMe]}>
+              {formatClockTime(message.createdAt)}
+            </Text>
+          </TouchableOpacity>
+        );
+
+      case 'call': {
+        const info = message.callInfo;
+        const isVideo = info?.mediaType === 'video';
+        let label = isVideo ? 'Cuộc gọi video' : 'Cuộc gọi thoại';
+        let sub = '';
+        if (info?.status === 'missed') {
+          sub = 'Cuộc gọi nhỡ';
+        } else if (info?.status === 'rejected') {
+          sub = 'Đã từ chối';
+        } else if (info?.status === 'cancelled') {
+          sub = 'Đã hủy';
+        } else if (info?.status === 'busy') {
+          sub = 'Người nhận đang bận';
+        } else if (info?.durationSec && info.durationSec > 0) {
+          sub = formatVoiceDuration(info.durationSec);
+        } else {
+          sub = 'Đã kết thúc';
+        }
+        const isMissed = info?.status === 'missed' || info?.status === 'rejected';
+        return (
+          <View
+            style={[styles.bubble, isMe ? styles.bubbleMe : styles.bubbleOther]}
+          >
+            <View style={styles.fileRow}>
+              <View
+                style={[
+                  styles.fileIconBadge,
+                  {
+                    backgroundColor: isMissed ? '#FEE2E2' : Theme.colors.primaryTint,
+                  },
+                ]}
+              >
+                <Text style={{ fontSize: 18 }}>{isVideo ? '📹' : '📞'}</Text>
+              </View>
+              <View style={styles.fileMeta}>
+                <Text style={styles.fileName}>{label}</Text>
+                <Text
+                  style={[
+                    styles.fileSize,
+                    isMissed && { color: Theme.colors.danger },
+                  ]}
+                >
+                  {sub}
+                </Text>
+              </View>
+            </View>
+            <Text style={[styles.timeText, isMe && styles.timeMe]}>
+              {formatClockTime(message.createdAt)}
+            </Text>
+          </View>
+        );
+      }
+
+      case 'voice':
+      case 'audio': {
         const playedRatio = duration > 0 ? voiceProgress / duration : 0;
         const activeBars = Math.floor(playedRatio * WAVE_BARS.length);
         return (
@@ -186,7 +284,13 @@ export default function MessageBubble({
             <View style={styles.voiceRow}>
               <TouchableOpacity
                 style={styles.voicePlayBtn}
-                onPress={() => setIsPlayingVoice((v) => !v)}
+                onPress={() => {
+                  if (message.fileUrl) {
+                    openMediaUrl(message.fileUrl, message.fileName || 'Âm thanh');
+                  } else {
+                    setIsPlayingVoice((v) => !v);
+                  }
+                }}
               >
                 <Text style={styles.voicePlayIcon}>
                   {isPlayingVoice ? '❚❚' : '▶'}
@@ -300,6 +404,23 @@ export default function MessageBubble({
 }
 
 const styles = StyleSheet.create({
+  systemWrap: {
+    alignItems: 'center',
+    marginVertical: 6,
+    paddingHorizontal: 20,
+  },
+  systemPill: {
+    backgroundColor: 'rgba(46, 127, 217, 0.12)',
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: Theme.radius.pill,
+  },
+  systemText: {
+    fontSize: 12,
+    color: Theme.colors.primaryDark,
+    textAlign: 'center',
+    fontWeight: '500',
+  },
   container: {
     marginVertical: 3,
     paddingHorizontal: 12,

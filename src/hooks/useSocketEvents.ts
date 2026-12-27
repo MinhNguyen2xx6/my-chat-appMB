@@ -6,6 +6,7 @@ import {
   refreshSocketAuth,
 } from '../services/socket';
 import { useAuthStore } from '../store/useAuthStore';
+import { useCallStore } from '../store/useCallStore';
 import { useChatStore } from '../store/useChatStore';
 import { flushChatCache } from '../utils/cache';
 
@@ -20,6 +21,7 @@ export const useSocketEvents = () => {
   // 1. Kết nối socket khi phiên đăng nhập đã sẵn sàng & đồng bộ lại mỗi khi kết nối/reconnect thành công
   useEffect(() => {
     if (!userId) {
+      useCallStore.getState().resetCall();
       disconnectSocket();
       return;
     }
@@ -61,16 +63,110 @@ export const useSocketEvents = () => {
       }
     };
 
+    // Sự kiện nhóm realtime
+    const onConvCreated = (data: { conversation?: any }) => {
+      if (data?.conversation) {
+        useChatStore.getState().upsertConversationFromSocket(data.conversation);
+      }
+    };
+
+    const onConvUpdated = (data: { conversation?: any }) => {
+      if (data?.conversation) {
+        useChatStore.getState().upsertConversationFromSocket(data.conversation);
+      }
+    };
+
+    const onConvMemberAdded = (data: { conversation?: any }) => {
+      if (data?.conversation) {
+        useChatStore.getState().upsertConversationFromSocket(data.conversation);
+      }
+    };
+
+    const onConvMemberRemoved = (data: {
+      conversationId?: string;
+      conversation?: any;
+    }) => {
+      if (data?.conversation) {
+        useChatStore.getState().upsertConversationFromSocket(data.conversation);
+      } else if (data?.conversationId) {
+        useChatStore
+          .getState()
+          .removeConversationFromSocket(String(data.conversationId));
+      }
+    };
+
+    const onConvMemberLeft = (data: {
+      conversationId?: string;
+      conversation?: any;
+    }) => {
+      if (data?.conversation) {
+        useChatStore.getState().upsertConversationFromSocket(data.conversation);
+      } else if (data?.conversationId) {
+        useChatStore
+          .getState()
+          .removeConversationFromSocket(String(data.conversationId));
+      }
+    };
+
+    // Sự kiện cuộc gọi WebRTC 1-1
+    const onCallIncoming = (payload: any) => {
+      useCallStore.getState().receiveIncomingCall(payload);
+    };
+    const onCallAccepted = (payload: any) => {
+      useCallStore.getState().handleCallAccepted(payload);
+    };
+    const onCallOffer = (payload: any) => {
+      useCallStore.getState().handleCallOffer(payload);
+    };
+    const onCallAnswer = (payload: any) => {
+      useCallStore.getState().handleCallAnswer(payload);
+    };
+    const onCallIceCandidate = (payload: any) => {
+      useCallStore.getState().handleIceCandidate(payload);
+    };
+    const onCallMediaState = (payload: any) => {
+      useCallStore.getState().handlePeerMediaState(payload);
+    };
+    const onCallEnded = (payload: any) => {
+      useCallStore.getState().handleCallEnded(payload);
+    };
+
     socket.on('connect', onConnect);
     socket.on('connect_error', onConnectError);
     socket.on('message:new', onNewMessage);
     socket.on('presence:update', onPresenceUpdate);
+    socket.on('conversation:created', onConvCreated);
+    socket.on('conversation:updated', onConvUpdated);
+    socket.on('conversation:member_added', onConvMemberAdded);
+    socket.on('conversation:member_removed', onConvMemberRemoved);
+    socket.on('conversation:member_left', onConvMemberLeft);
+    socket.on('call:incoming', onCallIncoming);
+    socket.on('call:accepted', onCallAccepted);
+    socket.on('call:offer', onCallOffer);
+    socket.on('call:answer', onCallAnswer);
+    socket.on('call:ice-candidate', onCallIceCandidate);
+    socket.on('call:media_state', onCallMediaState);
+    socket.on('call:ended', onCallEnded);
+    socket.on('call:answered_elsewhere', onCallEnded);
 
     return () => {
       socket.off('connect', onConnect);
       socket.off('connect_error', onConnectError);
       socket.off('message:new', onNewMessage);
       socket.off('presence:update', onPresenceUpdate);
+      socket.off('conversation:created', onConvCreated);
+      socket.off('conversation:updated', onConvUpdated);
+      socket.off('conversation:member_added', onConvMemberAdded);
+      socket.off('conversation:member_removed', onConvMemberRemoved);
+      socket.off('conversation:member_left', onConvMemberLeft);
+      socket.off('call:incoming', onCallIncoming);
+      socket.off('call:accepted', onCallAccepted);
+      socket.off('call:offer', onCallOffer);
+      socket.off('call:answer', onCallAnswer);
+      socket.off('call:ice-candidate', onCallIceCandidate);
+      socket.off('call:media_state', onCallMediaState);
+      socket.off('call:ended', onCallEnded);
+      socket.off('call:answered_elsewhere', onCallEnded);
     };
   }, [userId, isSessionReady, handleIncomingMessage, handlePresenceUpdate]);
 

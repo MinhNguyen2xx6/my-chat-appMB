@@ -6,6 +6,7 @@ import api, {
   setOnTokenRefreshed,
 } from '../services/api/client';
 import * as authApi from '../services/api/auth';
+import * as usersApi from '../services/api/users';
 import { disconnectSocket } from '../services/socket';
 import { useChatStore } from './useChatStore';
 import { getRefreshToken, clearTokens } from '../utils/storage';
@@ -38,6 +39,20 @@ interface AuthState {
   signIn: (username: string, password: string) => Promise<void>;
   signUp: (payload: authApi.SignUpPayload) => Promise<void>;
   signOut: () => Promise<void>;
+  updateProfile: (payload: {
+    displayName?: string;
+    bio?: string;
+    phone?: string;
+  }) => Promise<User>;
+  updateAvatar: (
+    uri: string,
+    type?: string,
+    fileName?: string,
+  ) => Promise<User>;
+  changePassword: (
+    currentPassword: string,
+    newPassword: string,
+  ) => Promise<void>;
 }
 
 let syncSessionPromise: Promise<boolean> | null = null;
@@ -159,6 +174,48 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     const prevUserId = get().user?._id;
     disconnectSocket();
     await authApi.signOut();
+    clearCachedUser();
+    clearCachedChatData(prevUserId);
+    useChatStore.getState().reset();
+    set({
+      user: null,
+      isSessionReady: false,
+      isSyncing: false,
+      isOffline: false,
+    });
+  },
+
+  updateProfile: async (payload) => {
+    const { data } = await usersApi.updateMyProfile(payload);
+    const current = get().user;
+    const updatedUser: User = data?.user
+      ? { ...(current ?? {}), ...data.user }
+      : { ...(current as User), ...payload };
+    saveCachedUser(updatedUser);
+    set({ user: updatedUser });
+    return updatedUser;
+  },
+
+  updateAvatar: async (uri, type, fileName) => {
+    const { data } = await usersApi.updateMyAvatar(uri, type, fileName);
+    const current = get().user;
+    const updatedUser: User = data?.user
+      ? { ...(current ?? {}), ...data.user }
+      : {
+          ...(current as User),
+          avatarUrl: data?.avatarUrl ?? current?.avatarUrl,
+        };
+    saveCachedUser(updatedUser);
+    set({ user: updatedUser });
+    return updatedUser;
+  },
+
+  changePassword: async (currentPassword, newPassword) => {
+    await usersApi.changePassword({ currentPassword, newPassword });
+    // Backend thu hồi toàn bộ phiên sau khi đổi mật khẩu -> đăng xuất cục bộ
+    const prevUserId = get().user?._id;
+    disconnectSocket();
+    await clearTokens();
     clearCachedUser();
     clearCachedChatData(prevUserId);
     useChatStore.getState().reset();

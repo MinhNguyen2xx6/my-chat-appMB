@@ -7,9 +7,12 @@ import type {
   Message,
 } from '../types';
 
-const CACHE_VERSION = 1;
+const CACHE_VERSION = 2;
+const LEGACY_CACHE_VERSION = 1;
 const AUTH_USER_KEY = 'auth_user';
-const CHAT_CACHE_PREFIX = 'chat_cache:';
+const LEGACY_CHAT_CACHE_PREFIX = 'chat_cache:';
+const CHAT_META_PREFIX = 'chat_meta:';
+const CHAT_MSGS_PREFIX = 'chat_msgs:';
 
 // Giới hạn số lượng bản ghi lưu cache để đọc/ghi MMKV luôn nhanh (< 5ms)
 const MAX_CACHED_CONVERSATIONS = 100;
@@ -25,6 +28,17 @@ export interface CachedChatData {
   friendRequests: FriendRequest[];
   hasMoreMessages: Record<string, boolean>;
   nextCursorByConversation: Record<string, string | undefined>;
+}
+
+interface StoredChatMeta {
+  version: number;
+  updatedAt: number;
+  conversations: Conversation[];
+  friends: Friend[];
+  friendRequests: FriendRequest[];
+  hasMoreMessages: Record<string, boolean>;
+  nextCursorByConversation: Record<string, string | undefined>;
+  cachedConvIds: string[];
 }
 
 export type ChatCachePayload = Omit<CachedChatData, 'version' | 'updatedAt'>;
@@ -83,7 +97,11 @@ const getStorage = (): SimpleStorage => {
   return mmkvInstance;
 };
 
-const chatCacheKey = (userId: string) => `${CHAT_CACHE_PREFIX}${userId}`;
+const legacyChatCacheKey = (userId: string) =>
+  `${LEGACY_CHAT_CACHE_PREFIX}${userId}`;
+const chatMetaKey = (userId: string) => `${CHAT_META_PREFIX}${userId}`;
+const chatMsgsKey = (userId: string, convId: string) =>
+  `${CHAT_MSGS_PREFIX}${userId}:${convId}`;
 
 // --------------------
 // Auth User Cache
@@ -118,61 +136,71 @@ export const clearCachedUser = (): void => {
 };
 
 // --------------------
-// Chat Data Cache (theo userId)
+// Chat Data Cache (tách key MMKV theo từng conversationId)
 // --------------------
-const trimChatPayload = (payload: ChatCachePayload): CachedChatData => {
-  const sortedConvs = [...payload.conversations]
-    .sort((a, b) => b.lastMessageTime - a.lastMessageTime)
-    .slice(0, MAX_CACHED_CONVERSATIONS);
-
-  const allowedConvIds = new Set(sortedConvs.map((c) => c.id));
-  const trimmedMessages: Record<string, Message[]> = {};
-  const trimmedHasMore: Record<string, boolean> = {};
-  const trimmedCursors: Record<string, string | undefined> = {};
-
-  for (const [convId, msgs] of Object.entries(payload.messagesByConversation)) {
-    if (!allowedConvIds.has(convId)) {
-      continue;
-    }
-    if (Array.isArray(msgs) && msgs.length > 0) {
-      trimmedMessages[convId] = msgs.slice(-MAX_CACHED_MESSAGES_PER_CONV);
-      if (convId in payload.hasMoreMessages) {
-        trimmedHasMore[convId] = payload.hasMoreMessages[convId];
-      }
-      if (convId in payload.nextCursorByConversation) {
-        trimmedCursors[convId] = payload.nextCursorByConversation[convId];
-      }
-    }
-  }
-
-  return {
-    version: CACHE_VERSION,
-    updatedAt: Date.now(),
-    conversations: sortedConvs,
-    messagesByConversation: trimmedMessages,
-    friends: payload.friends,
-    friendRequests: payload.friendRequests,
-    hasMoreMessages: trimmedHasMore,
-    nextCursorByConversation: trimmedCursors,
-  };
-};
+const normalizeSendingToFailed = (list: Message[]): Message[] =>
+  list.map((m) => (m.status === 'sending' ? { ...m, status: 'failed' } : m));
 
 export const getCachedChatData = (userId: string): CachedChatData | null => {
   if (!userId) {
     return null;
   }
+  const storage = getStorage();
   try {
-    const raw = getStorage().getString(chatCacheKey(userId));
-    if (!raw) {
-      return null;
-    }
-    const parsed = JSON.parse(raw) as CachedChatData;
-    if (!parsed || parsed.version !== CACHE_VERSION) {
-      return null;
+    const rawMeta = storage.getString(chatMetaKey(userId));
+    if (rawMeta) {
+      const meta = JSON.parse(rawMeta) as StoredChatMeta;
+      if (meta && meta.version === CACHE_VERSION) {
+        const messagesByConversation: Record<string, Message[]> = {};
+        const convIds = Array.isArray(meta.cachedConvIds)
+          ? meta.cachedConvIds
+          : [];
+        for (const convId of convIds) {
+          const rawMsgs = storage.getString(chatMsgsKey(userId, convId));
+          if (!rawMsgs) continue;
+          try {
+            const parsedMsgs = JSON.parse(rawMsgs);
+            if (Array.isArray(parsedMsgs)) {
+              messagesByConversation[convId] =
+                normalizeSendingToFailed(parsedMsgs);
+            }
+          } catch {
+            // Bỏ qua hội thoại lỗi JSON đơn lẻ
+          }
+        }
+        return {
+          version: meta.version,
+          updatedAt: typeof meta.updatedAt === 'number' ? meta.updatedAt : 0,
+          conversations: Array.isArray(meta.conversations)
+            ? meta.conversations
+            : [],
+          messagesByConversation,
+          friends: Array.isArray(meta.friends) ? meta.friends : [],
+          friendRequests: Array.isArray(meta.friendRequests)
+            ? meta.friendRequests
+            : [],
+          hasMoreMessages:
+            meta.hasMoreMessages && typeof meta.hasMoreMessages === 'object'
+              ? meta.hasMoreMessages
+              : {},
+          nextCursorByConversation:
+            meta.nextCursorByConversation &&
+            typeof meta.nextCursorByConversation === 'object'
+              ? meta.nextCursorByConversation
+              : {},
+        };
+      }
     }
 
-    // Tin nhắn còn ở trạng thái 'sending' từ phiên trước (app bị đóng đột ngột)
-    // chuyển sang 'failed' để người dùng có thể bấm gửi lại
+    // Fallback đọc cache v1 (1 khối JSON cũ) và tự động migrate sang v2
+    const rawLegacy = storage.getString(legacyChatCacheKey(userId));
+    if (!rawLegacy) {
+      return null;
+    }
+    const parsed = JSON.parse(rawLegacy) as CachedChatData;
+    if (!parsed || parsed.version !== LEGACY_CACHE_VERSION) {
+      return null;
+    }
     const normalizedMessages: Record<string, Message[]> = {};
     if (
       parsed.messagesByConversation &&
@@ -182,15 +210,12 @@ export const getCachedChatData = (userId: string): CachedChatData | null => {
         parsed.messagesByConversation,
       )) {
         if (Array.isArray(list)) {
-          normalizedMessages[convId] = list.map((m) =>
-            m.status === 'sending' ? { ...m, status: 'failed' } : m,
-          );
+          normalizedMessages[convId] = normalizeSendingToFailed(list);
         }
       }
     }
-
-    return {
-      version: parsed.version,
+    const migrated: CachedChatData = {
+      version: CACHE_VERSION,
       updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : 0,
       conversations: Array.isArray(parsed.conversations)
         ? parsed.conversations
@@ -210,6 +235,9 @@ export const getCachedChatData = (userId: string): CachedChatData | null => {
           ? parsed.nextCursorByConversation
           : {},
     };
+    writeChatCacheNow(userId, migrated);
+    storage.remove(legacyChatCacheKey(userId));
+    return migrated;
   } catch {
     return null;
   }
@@ -217,11 +245,71 @@ export const getCachedChatData = (userId: string): CachedChatData | null => {
 
 let pendingTimer: ReturnType<typeof setTimeout> | null = null;
 let pendingWrite: { userId: string; payload: ChatCachePayload } | null = null;
+// Theo dõi tham chiếu mảng tin nhắn đã ghi để chỉ stringify các hội thoại thực sự thay đổi
+let lastWrittenUserId: string | null = null;
+let lastWrittenMsgRefs: Record<string, Message[]> = {};
+let lastWrittenConvIds: Set<string> = new Set();
 
 const writeChatCacheNow = (userId: string, payload: ChatCachePayload): void => {
   try {
-    const data = trimChatPayload(payload);
-    getStorage().set(chatCacheKey(userId), JSON.stringify(data));
+    const storage = getStorage();
+    if (lastWrittenUserId !== userId) {
+      lastWrittenUserId = userId;
+      lastWrittenMsgRefs = {};
+      lastWrittenConvIds = new Set();
+    }
+
+    const sortedConvs = [...payload.conversations]
+      .sort((a, b) => b.lastMessageTime - a.lastMessageTime)
+      .slice(0, MAX_CACHED_CONVERSATIONS);
+
+    const allowedConvIds = new Set(sortedConvs.map((c) => c.id));
+    const trimmedHasMore: Record<string, boolean> = {};
+    const trimmedCursors: Record<string, string | undefined> = {};
+    const activeCachedConvIds: string[] = [];
+
+    for (const [convId, msgs] of Object.entries(payload.messagesByConversation)) {
+      if (!allowedConvIds.has(convId)) {
+        continue;
+      }
+      if (Array.isArray(msgs) && msgs.length > 0) {
+        activeCachedConvIds.push(convId);
+        // Chỉ ghi lại key MMKV của hội thoại có thay đổi tham chiếu mảng tin nhắn
+        if (lastWrittenMsgRefs[convId] !== msgs) {
+          const trimmed = msgs.slice(-MAX_CACHED_MESSAGES_PER_CONV);
+          storage.set(chatMsgsKey(userId, convId), JSON.stringify(trimmed));
+          lastWrittenMsgRefs[convId] = msgs;
+        }
+        if (convId in payload.hasMoreMessages) {
+          trimmedHasMore[convId] = payload.hasMoreMessages[convId];
+        }
+        if (convId in payload.nextCursorByConversation) {
+          trimmedCursors[convId] = payload.nextCursorByConversation[convId];
+        }
+      }
+    }
+
+    // Dọn các key tin nhắn của hội thoại đã bị xóa hoặc vượt quá giới hạn 100
+    const nextConvIdSet = new Set(activeCachedConvIds);
+    for (const prevConvId of lastWrittenConvIds) {
+      if (!nextConvIdSet.has(prevConvId)) {
+        storage.remove(chatMsgsKey(userId, prevConvId));
+        delete lastWrittenMsgRefs[prevConvId];
+      }
+    }
+    lastWrittenConvIds = nextConvIdSet;
+
+    const meta: StoredChatMeta = {
+      version: CACHE_VERSION,
+      updatedAt: Date.now(),
+      conversations: sortedConvs,
+      friends: payload.friends,
+      friendRequests: payload.friendRequests,
+      hasMoreMessages: trimmedHasMore,
+      nextCursorByConversation: trimmedCursors,
+      cachedConvIds: activeCachedConvIds,
+    };
+    storage.set(chatMetaKey(userId), JSON.stringify(meta));
   } catch {
     // Bỏ qua lỗi ghi cache
   }
@@ -272,8 +360,26 @@ export const clearCachedChatData = (userId?: string): void => {
   cancelPendingChatCache();
   try {
     if (userId) {
-      getStorage().remove(chatCacheKey(userId));
+      const storage = getStorage();
+      const rawMeta = storage.getString(chatMetaKey(userId));
+      if (rawMeta) {
+        try {
+          const meta = JSON.parse(rawMeta) as StoredChatMeta;
+          if (Array.isArray(meta?.cachedConvIds)) {
+            for (const convId of meta.cachedConvIds) {
+              storage.remove(chatMsgsKey(userId, convId));
+            }
+          }
+        } catch {
+          // ignore
+        }
+      }
+      storage.remove(chatMetaKey(userId));
+      storage.remove(legacyChatCacheKey(userId));
     }
+    lastWrittenUserId = null;
+    lastWrittenMsgRefs = {};
+    lastWrittenConvIds = new Set();
   } catch {
     // ignore
   }
@@ -295,6 +401,9 @@ export const enableCacheEncryption = (key: string | null): void => {
 
 export const clearAllCache = (): void => {
   cancelPendingChatCache();
+  lastWrittenUserId = null;
+  lastWrittenMsgRefs = {};
+  lastWrittenConvIds = new Set();
   try {
     getStorage().clearAll();
   } catch {

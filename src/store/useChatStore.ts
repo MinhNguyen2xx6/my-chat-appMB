@@ -193,6 +193,7 @@ interface ChatStoreState {
   fetchSentFriendRequests: () => Promise<void>;
   fetchFriendSuggestions: () => Promise<void>;
   fetchMessages: (convId: string) => Promise<void>;
+  syncMessagesDelta: (convId: string) => Promise<void>;
   loadMoreMessages: (convId: string) => Promise<void>;
   fetchConversationById: (id: string) => Promise<Conversation | null>;
 
@@ -738,11 +739,18 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
       }
 
       const activeId = get().activeConversationId;
+      const hasCachedActiveMsgs =
+        Boolean(activeId) &&
+        (get().messagesByConversation[activeId!]?.length ?? 0) > 0;
       const [convOk] = await Promise.all([
         get().fetchConversations(),
         get().fetchFriends(),
         get().fetchFriendRequests(),
-        activeId ? get().fetchMessages(activeId) : Promise.resolve(),
+        activeId
+          ? hasCachedActiveMsgs
+            ? get().syncMessagesDelta(activeId)
+            : get().fetchMessages(activeId)
+          : Promise.resolve(),
       ]);
 
       if (convOk) {
@@ -976,6 +984,81 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
       set((s) => ({
         loadingMessages: { ...s.loadingMessages, [convId]: false },
       }));
+    }
+  },
+
+  syncMessagesDelta: async (convId: string) => {
+    const existingList = get().messagesByConversation[convId] ?? [];
+    // Tìm tin nhắn thật (không phải temp_) mới nhất làm mốc delta sync
+    let lastRealId: string | undefined;
+    for (let i = existingList.length - 1; i >= 0; i--) {
+      if (!existingList[i].id.startsWith('temp_')) {
+        lastRealId = existingList[i].id;
+        break;
+      }
+    }
+    if (!lastRealId) {
+      await get().fetchMessages(convId);
+      return;
+    }
+
+    try {
+      const { data } = await convApi.getMessagesAfter(convId, lastRealId, 50);
+      if (!Array.isArray(data?.messages)) {
+        await get().fetchMessages(convId);
+        return;
+      }
+      // Nếu mất mạng quá lâu (>50 tin hoặc server báo hasGap) -> tải mới trang gần nhất tránh hổng tin
+      if (data.hasGap || data.messages.length >= 50) {
+        await get().fetchMessages(convId);
+        return;
+      }
+      if (data.messages.length === 0) {
+        return;
+      }
+
+      const myId = useAuthStore.getState().user?._id;
+      const mappedDelta = data.messages
+        .map((m: any) => mapBackendMessage(m, myId))
+        .sort((a: Message, b: Message) => a.createdAt - b.createdAt);
+
+      set((s) => {
+        const current = s.messagesByConversation[convId] ?? [];
+        const byId = new Map<string, Message>();
+        const clientIds = new Set<string>();
+        for (const m of current) {
+          byId.set(m.id, m);
+          if (m.clientMessageId && !m.id.startsWith('temp_')) {
+            clientIds.add(m.clientMessageId);
+          }
+        }
+        for (const m of mappedDelta) {
+          if (m.clientMessageId && clientIds.has(m.clientMessageId) && !byId.has(m.id)) {
+            continue;
+          }
+          // Gỡ tin temp_ tương ứng nếu trùng clientMessageId
+          if (m.clientMessageId) {
+            for (const [k, v] of byId.entries()) {
+              if (k.startsWith('temp_') && v.clientMessageId === m.clientMessageId) {
+                byId.delete(k);
+              }
+            }
+          }
+          byId.set(m.id, m);
+        }
+        const merged = Array.from(byId.values()).sort(
+          (a, b) => a.createdAt - b.createdAt,
+        );
+        return {
+          messagesByConversation: {
+            ...s.messagesByConversation,
+            [convId]: merged,
+          },
+        };
+      });
+    } catch {
+      // Fallback sang fetchMessages chuẩn nếu backend chưa bật ?after= hoặc lỗi tạm thời
+      await get().fetchMessages(convId);
     }
   },
 

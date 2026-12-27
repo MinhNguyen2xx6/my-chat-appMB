@@ -33,17 +33,17 @@ Mở app
 - **Bảo mật dữ liệu cục bộ**: Tự động kích hoạt mã hóa at-rest bằng `instance.recrypt(key)` với khóa lưu trong Keychain/Keystore (`getOrCreateCacheEncryptionKey`), kết hợp `android:allowBackup="false"` trong `AndroidManifest.xml`.
 - **Auth cache** (`auth_user`):
   - `getCachedUser()`, `saveCachedUser(user)`, `clearCachedUser()`.
-- **Chat cache theo `userId`** (`chat_cache:<userId>`, `CACHE_VERSION = 1`):
-  - Lưu `conversations`, `messagesByConversation`, `friends`, `friendRequests`, `hasMoreMessages`, `nextCursorByConversation`.
-  - Giới hạn dung lượng để đọc/ghi nhanh: tối đa **`100` hội thoại gần nhất** (`MAX_CACHED_CONVERSATIONS`) và **`50` tin nhắn mới nhất mỗi hội thoại** (`MAX_CACHED_MESSAGES_PER_CONV`).
-  - Ghi cache có debounce **`250ms`** (`schedulePersistChatCache`) để không gây nghẽn JS thread khi nhận nhiều tin liên tiếp; hỗ trợ `flushChatCache()` để ghi ngay lập tức khi app chuyển xuống nền.
-  - Tự chuyển các tin nhắn đang ở trạng thái `'sending'` từ phiên trước (khi app bị đóng đột ngột) sang `'failed'` khi đọc lại cache để người dùng có thể bấm gửi lại.
+- **Chat cache tách key theo `conversationId`** (`chat_meta:<userId>` + `chat_msgs:<userId>:<convId>`, `CACHE_VERSION = 2`, tự migrate từ v1):
+  - Metadata lưu danh sách hội thoại, `friends`, `friendRequests`, `hasMoreMessages`, `nextCursorByConversation`; tin nhắn mỗi hội thoại lưu riêng theo key `chat_msgs:<userId>:<convId>` và chỉ ghi lại các hội thoại có thay đổi tham chiếu mảng để tránh giật JS thread.
+  - Giới hạn dung lượng: tối đa **`100` hội thoại gần nhất** (`MAX_CACHED_CONVERSATIONS`) và **`50` tin nhắn mới nhất mỗi hội thoại** (`MAX_CACHED_MESSAGES_PER_CONV`).
+  - Ghi cache có debounce **`250ms`** (`schedulePersistChatCache`); hỗ trợ `flushChatCache()` khi ẩn app và `clearAllCache()` xóa sạch MMKV khi đăng xuất.
+  - Tự chuyển các tin nhắn đang ở trạng thái `'sending'` từ phiên trước sang `'failed'` khi đọc lại cache, đồng thời giữ nguyên `clientMessageId` khi bấm gửi lại.
 
 ### 2.2. Quản lý phiên — `src/store/useAuthStore.ts` & `src/services/api/client.ts`
 - **Hydrate đồng bộ khi nạp module**: `useAuthStore` đọc `getCachedUser()` ngay lúc tạo store (`user: initialCachedUser`, `loading: !initialCachedUser`), tránh chờ đọc Keychain bất đồng bộ trước khi render.
 - **`init()`**: Kiểm tra `getRefreshToken()` từ Keychain ở nền. Nếu không có refresh token thì xóa cache và reset store; nếu có thì gọi `syncSession()`.
 - **`syncSession()`** & **`ensureAccessToken()`** (single-flight): Đảm bảo nhiều request gọi đồng thời chỉ phát sinh đúng 1 lần `POST /auth/refresh`.
-- **`isAuthError(err)`**: Chỉ xóa token, xóa cache và đăng xuất khi server trả `401`/`403` hoặc thiếu refresh token; lỗi mạng/timeout chỉ bật `isOffline = true`.
+- **`isAuthError(err)`**: Chỉ xóa token, xóa toàn bộ cache (`clearAllCache()`) và đăng xuất khi server trả `401` (hoặc `403` kèm mã lỗi thu hồi phiên chuyên biệt như `SESSION_REVOKED`) hoặc thiếu refresh token; không đăng xuất nhầm khi gặp `403` nghiệp vụ (bị chặn/hủy kết bạn/bị kick nhóm) hay lỗi mạng/timeout (`isOffline = true`).
 
 ### 2.3. Store dữ liệu chat — `src/store/useChatStore.ts`
 - **Hydrate đồng bộ khi nạp module**: Đọc `getCachedChatData(initialCachedUser._id)` ngay khi tạo store để danh sách hội thoại và tin nhắn có sẵn ở frame đầu tiên.

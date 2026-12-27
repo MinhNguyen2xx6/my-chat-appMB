@@ -5,8 +5,10 @@ import { Theme } from '../../config/theme';
 interface CallControlsProps {
   micEnabled: boolean;
   camEnabled: boolean;
+  speakerOn: boolean;
   onToggleMic: () => void;
   onToggleCam: () => void;
+  onToggleSpeaker: () => void;
   onSwitchCamera: () => void;
   onEndCall: () => void;
 }
@@ -14,8 +16,10 @@ interface CallControlsProps {
 export default function CallControls({
   micEnabled,
   camEnabled,
+  speakerOn,
   onToggleMic,
   onToggleCam,
+  onToggleSpeaker,
   onSwitchCamera,
   onEndCall,
 }: CallControlsProps) {
@@ -37,6 +41,15 @@ export default function CallControls({
       >
         <Text style={styles.icon}>{camEnabled ? '📹' : '📷'}</Text>
         <Text style={styles.label}>{camEnabled ? 'Tắt cam' : 'Bật cam'}</Text>
+      </TouchableOpacity>
+
+      <TouchableOpacity
+        style={[styles.btn, speakerOn && styles.btnOff]}
+        activeOpacity={0.8}
+        onPress={onToggleSpeaker}
+      >
+        <Text style={styles.icon}>{speakerOn ? '🔊' : '🔈'}</Text>
+        <Text style={styles.label}>{speakerOn ? 'Loa ngoài' : 'Loa trong'}</Text>
       </TouchableOpacity>
 
       {camEnabled && (

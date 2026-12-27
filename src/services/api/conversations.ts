@@ -60,6 +60,16 @@ export const getMessages = (
     params: { before, limit },
   });
 
+// Delta sync: lấy các tin nhắn mới hơn afterId (sau khi reconnect/offline)
+export const getMessagesAfter = (
+  convId: string,
+  after: string,
+  limit: number = 50,
+) =>
+  api.get(`/conversations/${convId}/messages`, {
+    params: { after, limit },
+  });
+
 // Lấy kho Ảnh / Video / Tệp của hội thoại
 export const getConversationMedia = (
   convId: string,

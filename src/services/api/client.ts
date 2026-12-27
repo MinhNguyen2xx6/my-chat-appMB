@@ -21,10 +21,27 @@ export const api = axios.create({
 // --------------------
 // 2. Refresh token logic
 // --------------------
+const REVOKED_SESSION_CODES = new Set([
+  'SESSION_REVOKED',
+  'REFRESH_TOKEN_INVALID',
+  'REFRESH_TOKEN_REUSED',
+  'TOKEN_REVOKED',
+]);
+
 export const isAuthError = (err: unknown): boolean => {
   if (axios.isAxiosError(err)) {
     const status = err.response?.status;
-    return status === 401 || status === 403;
+    // Chỉ đăng xuất khi 401; KHÔNG đăng xuất khi 403 nghiệp vụ (bị chặn, hủy kết bạn, bị kick nhóm)
+    if (status === 401) {
+      return true;
+    }
+    if (status === 403) {
+      const code = String(
+        (err.response?.data as any)?.code || '',
+      ).toUpperCase();
+      return REVOKED_SESSION_CODES.has(code);
+    }
+    return false;
   }
   if (err instanceof Error && err.message === 'no refresh token') {
     return true;

@@ -14,18 +14,25 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Avatar from '../../components/common/Avatar';
 import { Theme } from '../../config/theme';
 import { useChatStore } from '../../store/useChatStore';
+import { FriendRequest } from '../../types';
 import { formatConversationTime } from '../../utils/formatDate';
+
+type RequestTab = 'received' | 'sent';
 
 export default function FriendRequestsScreen() {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
   const {
     friendRequests,
+    sentFriendRequests,
     acceptFriendRequest,
     declineFriendRequest,
+    cancelFriendRequest,
     fetchFriendRequests,
+    fetchSentFriendRequests,
   } = useChatStore();
 
+  const [activeTab, setActiveTab] = useState<RequestTab>('received');
   const [refreshing, setRefreshing] = useState(false);
   const [processingIds, setProcessingIds] = useState<Record<string, boolean>>(
     {},
@@ -33,12 +40,13 @@ export default function FriendRequestsScreen() {
 
   useEffect(() => {
     fetchFriendRequests();
-  }, [fetchFriendRequests]);
+    fetchSentFriendRequests();
+  }, [fetchFriendRequests, fetchSentFriendRequests]);
 
   const handleRefresh = async () => {
     setRefreshing(true);
     try {
-      await fetchFriendRequests();
+      await Promise.all([fetchFriendRequests(), fetchSentFriendRequests()]);
     } finally {
       setRefreshing(false);
     }
@@ -69,6 +77,40 @@ export default function FriendRequestsScreen() {
     }
   };
 
+  const handleCancelSent = (item: FriendRequest) => {
+    if (processingIds[item.id]) {
+      return;
+    }
+    Alert.alert(
+      'Thu hồi lời mời',
+      `Bạn có chắc muốn thu hồi lời mời kết bạn đã gửi tới "${item.name}"?`,
+      [
+        { text: 'Hủy', style: 'cancel' },
+        {
+          text: 'Thu hồi',
+          style: 'destructive',
+          onPress: async () => {
+            setProcessingIds((prev) => ({ ...prev, [item.id]: true }));
+            try {
+              await cancelFriendRequest(item.id);
+            } catch (err: any) {
+              Alert.alert(
+                'Lỗi',
+                err?.response?.data?.message ||
+                  'Không thể thu hồi lời mời kết bạn. Vui lòng thử lại.',
+              );
+            } finally {
+              setProcessingIds((prev) => ({ ...prev, [item.id]: false }));
+            }
+          },
+        },
+      ],
+    );
+  };
+
+  const listData =
+    activeTab === 'received' ? friendRequests : sentFriendRequests;
+
   return (
     <View style={styles.root}>
       <View
@@ -85,14 +127,45 @@ export default function FriendRequestsScreen() {
         >
           <Text style={styles.backArrow}>←</Text>
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>
-          Lời mời kết bạn ({friendRequests.length})
-        </Text>
+        <Text style={styles.headerTitle}>Lời mời kết bạn</Text>
         <View style={{ width: 34 }} />
       </View>
 
+      {/* Tabs: Đã nhận / Đã gửi */}
+      <View style={styles.tabRow}>
+        <TouchableOpacity
+          style={[
+            styles.tabBtn,
+            activeTab === 'received' && styles.tabBtnActive,
+          ]}
+          onPress={() => setActiveTab('received')}
+        >
+          <Text
+            style={[
+              styles.tabText,
+              activeTab === 'received' && styles.tabTextActive,
+            ]}
+          >
+            Đã nhận ({friendRequests.length})
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.tabBtn, activeTab === 'sent' && styles.tabBtnActive]}
+          onPress={() => setActiveTab('sent')}
+        >
+          <Text
+            style={[
+              styles.tabText,
+              activeTab === 'sent' && styles.tabTextActive,
+            ]}
+          >
+            Đã gửi ({sentFriendRequests.length})
+          </Text>
+        </TouchableOpacity>
+      </View>
+
       <FlatList
-        data={friendRequests}
+        data={listData}
         keyExtractor={(item) => item.id}
         refreshControl={
           <RefreshControl
@@ -102,10 +175,41 @@ export default function FriendRequestsScreen() {
           />
         }
         contentContainerStyle={
-          friendRequests.length === 0 ? styles.emptyContainer : styles.list
+          listData.length === 0 ? styles.emptyContainer : styles.list
         }
         renderItem={({ item }) => {
           const busy = Boolean(processingIds[item.id]);
+          if (activeTab === 'sent') {
+            return (
+              <View style={styles.card}>
+                <View style={styles.topRow}>
+                  <Avatar name={item.name} uri={item.avatarUrl} size={50} />
+                  <View style={styles.infoCol}>
+                    <Text style={styles.name}>{item.name}</Text>
+                    <Text style={styles.meta}>
+                      {item.phone ? `@${item.phone} • ` : ''}
+                      Đã gửi {formatConversationTime(item.createdAt)}
+                    </Text>
+                  </View>
+                  <TouchableOpacity
+                    style={[styles.revokeBtn, busy && styles.btnDisabled]}
+                    disabled={busy}
+                    onPress={() => handleCancelSent(item)}
+                  >
+                    {busy ? (
+                      <ActivityIndicator
+                        size="small"
+                        color={Theme.colors.danger}
+                      />
+                    ) : (
+                      <Text style={styles.revokeText}>Thu hồi</Text>
+                    )}
+                  </TouchableOpacity>
+                </View>
+              </View>
+            );
+          }
+
           return (
             <View style={styles.card}>
               <View style={styles.topRow}>
@@ -148,10 +252,18 @@ export default function FriendRequestsScreen() {
         }}
         ListEmptyComponent={
           <View style={styles.emptyBox}>
-            <Text style={styles.emptyEmoji}>🤝</Text>
-            <Text style={styles.emptyTitle}>Không còn lời mời kết bạn</Text>
+            <Text style={styles.emptyEmoji}>
+              {activeTab === 'received' ? '🤝' : '📨'}
+            </Text>
+            <Text style={styles.emptyTitle}>
+              {activeTab === 'received'
+                ? 'Không còn lời mời kết bạn'
+                : 'Chưa có lời mời đã gửi'}
+            </Text>
             <Text style={styles.emptySub}>
-              Khi có người gửi lời mời kết bạn, danh sách sẽ hiển thị tại đây.
+              {activeTab === 'received'
+                ? 'Khi có người gửi lời mời kết bạn, danh sách sẽ hiển thị tại đây.'
+                : 'Các lời mời kết bạn bạn gửi đi đang chờ phản hồi sẽ xuất hiện tại đây.'}
             </Text>
           </View>
         }
@@ -187,6 +299,31 @@ const styles = StyleSheet.create({
   headerTitle: {
     color: '#FFFFFF',
     fontSize: 17,
+    fontWeight: '700',
+  },
+  tabRow: {
+    flexDirection: 'row',
+    backgroundColor: Theme.colors.surface,
+    borderBottomWidth: 1,
+    borderBottomColor: Theme.colors.border,
+  },
+  tabBtn: {
+    flex: 1,
+    paddingVertical: 12,
+    alignItems: 'center',
+    borderBottomWidth: 2.5,
+    borderBottomColor: 'transparent',
+  },
+  tabBtnActive: {
+    borderBottomColor: Theme.colors.primaryDark,
+  },
+  tabText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Theme.colors.textSecondary,
+  },
+  tabTextActive: {
+    color: Theme.colors.primaryDark,
     fontWeight: '700',
   },
   list: {
@@ -259,6 +396,20 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '700',
     color: '#FFFFFF',
+  },
+  revokeBtn: {
+    backgroundColor: '#FFF5F5',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    paddingHorizontal: 13,
+    paddingVertical: 7,
+    borderRadius: Theme.radius.pill,
+    marginLeft: 8,
+  },
+  revokeText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: Theme.colors.danger,
   },
   btnDisabled: {
     opacity: 0.6,

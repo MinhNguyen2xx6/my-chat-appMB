@@ -15,6 +15,7 @@ import {
   Conversation,
   Friend,
   FriendRequest,
+  FriendSuggestion,
   Message,
   MessageType,
   OfficialAccount,
@@ -155,6 +156,8 @@ interface ChatStoreState {
   messagesByConversation: Record<string, Message[]>;
   friends: Friend[];
   friendRequests: FriendRequest[];
+  sentFriendRequests: FriendRequest[];
+  friendSuggestions: FriendSuggestion[];
   officialAccounts: OfficialAccount[];
   timelinePosts: TimelinePost[];
   sentFriendPhones: string[];
@@ -164,6 +167,7 @@ interface ChatStoreState {
   lastSyncedAt: number | null;
   loadingConversations: boolean;
   loadingFriends: boolean;
+  loadingSuggestions: boolean;
   loadingMessages: Record<string, boolean>;
   loadingMoreMessages: Record<string, boolean>;
   hasMoreMessages: Record<string, boolean>;
@@ -177,6 +181,8 @@ interface ChatStoreState {
   fetchConversations: () => Promise<boolean>;
   fetchFriends: () => Promise<void>;
   fetchFriendRequests: () => Promise<void>;
+  fetchSentFriendRequests: () => Promise<void>;
+  fetchFriendSuggestions: () => Promise<void>;
   fetchMessages: (convId: string) => Promise<void>;
   loadMoreMessages: (convId: string) => Promise<void>;
   fetchConversationById: (id: string) => Promise<Conversation | null>;
@@ -240,6 +246,7 @@ interface ChatStoreState {
   // Friends actions
   acceptFriendRequest: (requestId: string) => Promise<void>;
   declineFriendRequest: (requestId: string) => Promise<void>;
+  cancelFriendRequest: (requestId: string) => Promise<void>;
   sendFriendRequestByPhone: (userIdOrUsername: string) => Promise<void>;
   sendFriendRequestById: (userId: string) => Promise<any>;
   removeFriend: (friendshipId: string) => Promise<void>;
@@ -446,18 +453,43 @@ const mapBackendFriend = (f: any): Friend => {
 };
 
 const mapBackendRequest = (r: any): FriendRequest => {
-  const u = r.user || {};
+  const u = r.user || r.recipient || r.to || r.receiver || {};
   const avatarUrl = resolveMediaUrl(u.avatarUrl);
 
   return {
-    id: String(r._id),
-    userId: String(u._id),
+    id: String(r._id || r.id),
+    userId: String(u._id || u.id || ''),
     name: u.displayName || u.username || 'Người dùng',
     phone: u.username || '',
     avatarUrl,
     message: `Lời mời kết bạn từ @${u.username || 'bạn bè'}`,
     createdAt: r.createdAt ? new Date(r.createdAt).getTime() : Date.now(),
-    mutualFriends: 0,
+    mutualFriends:
+      typeof r.mutualFriends === 'number'
+        ? r.mutualFriends
+        : typeof r.mutualCount === 'number'
+          ? r.mutualCount
+          : 0,
+  };
+};
+
+const mapBackendSuggestion = (s: any): FriendSuggestion => {
+  const u = s.user || s;
+  const mutual =
+    typeof s.mutualFriendsCount === 'number'
+      ? s.mutualFriendsCount
+      : typeof s.mutualCount === 'number'
+        ? s.mutualCount
+        : typeof s.mutualFriends === 'number'
+          ? s.mutualFriends
+          : 0;
+
+  return {
+    id: String(u._id || u.id || ''),
+    name: u.displayName || u.username || 'Người dùng MyChat',
+    username: u.username || '',
+    avatarUrl: resolveMediaUrl(u.avatarUrl),
+    mutualFriendsCount: mutual,
   };
 };
 
@@ -472,6 +504,8 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
   messagesByConversation: initialChatCache?.messagesByConversation ?? {},
   friends: initialChatCache?.friends ?? [],
   friendRequests: initialChatCache?.friendRequests ?? [],
+  sentFriendRequests: [],
+  friendSuggestions: [],
   officialAccounts: INITIAL_OAS,
   timelinePosts: createInitialTimelinePosts(),
   sentFriendPhones: [],
@@ -481,6 +515,7 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
   lastSyncedAt: initialChatCache?.updatedAt || null,
   loadingConversations: false,
   loadingFriends: false,
+  loadingSuggestions: false,
   loadingMessages: {},
   loadingMoreMessages: {},
   hasMoreMessages: initialChatCache?.hasMoreMessages ?? {},
@@ -654,6 +689,58 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
       if (__DEV__) {
         console.warn('Lỗi fetchFriendRequests:', err);
       }
+    }
+  },
+
+  fetchSentFriendRequests: async () => {
+    try {
+      const { data } = await friendApi.getSentFriendRequests();
+      const raw = Array.isArray(data?.requests)
+        ? data.requests
+        : Array.isArray(data?.sentRequests)
+          ? data.sentRequests
+          : Array.isArray(data)
+            ? data
+            : [];
+      const sentFriendRequests = raw.map(mapBackendRequest);
+      set({
+        sentFriendRequests,
+        sentFriendPhones: sentFriendRequests
+          .map((r: FriendRequest) => r.userId)
+          .filter(Boolean),
+      });
+    } catch (err) {
+      if (__DEV__) {
+        console.warn('Lỗi fetchSentFriendRequests:', err);
+      }
+    }
+  },
+
+  fetchFriendSuggestions: async () => {
+    try {
+      set({ loadingSuggestions: true });
+      const { data } = await friendApi.getFriendSuggestions();
+      const raw = Array.isArray(data?.suggestions)
+        ? data.suggestions
+        : Array.isArray(data?.users)
+          ? data.users
+          : Array.isArray(data)
+            ? data
+            : [];
+      const friendSuggestions = raw
+        .map(mapBackendSuggestion)
+        .filter((item: FriendSuggestion) => Boolean(item.id))
+        .sort(
+          (a: FriendSuggestion, b: FriendSuggestion) =>
+            b.mutualFriendsCount - a.mutualFriendsCount,
+        );
+      set({ friendSuggestions });
+    } catch (err) {
+      if (__DEV__) {
+        console.warn('Lỗi fetchFriendSuggestions:', err);
+      }
+    } finally {
+      set({ loadingSuggestions: false });
     }
   },
 
@@ -1441,6 +1528,19 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
     }));
   },
 
+  cancelFriendRequest: async (requestId: string) => {
+    const target = get().sentFriendRequests.find((r) => r.id === requestId);
+    await friendApi.cancelFriendRequest(requestId);
+    set((state) => ({
+      sentFriendRequests: state.sentFriendRequests.filter(
+        (r) => r.id !== requestId,
+      ),
+      sentFriendPhones: target
+        ? state.sentFriendPhones.filter((uid) => uid !== target.userId)
+        : state.sentFriendPhones,
+    }));
+  },
+
   sendFriendRequestByPhone: async (userIdOrUsername: string) => {
     await get().sendFriendRequestById(userIdOrUsername);
   },
@@ -1448,6 +1548,9 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
   sendFriendRequestById: async (userId: string) => {
     const { data } = await friendApi.sendFriendRequest(userId);
     if (data?.status === 'friend') {
+      set((state) => ({
+        friendSuggestions: state.friendSuggestions.filter((u) => u.id !== userId),
+      }));
       await get().fetchFriends();
       await get().fetchFriendRequests();
     } else {
@@ -1456,6 +1559,7 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
           ? state.sentFriendPhones
           : [...state.sentFriendPhones, userId],
       }));
+      get().fetchSentFriendRequests();
     }
     return data;
   },
@@ -1506,6 +1610,8 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
       messagesByConversation: {},
       friends: [],
       friendRequests: [],
+      sentFriendRequests: [],
+      friendSuggestions: [],
       timelinePosts: createInitialTimelinePosts(),
       sentFriendPhones: [],
       activeConversationId: null,
@@ -1514,6 +1620,7 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
       lastSyncedAt: null,
       loadingConversations: false,
       loadingFriends: false,
+      loadingSuggestions: false,
       loadingMessages: {},
       loadingMoreMessages: {},
       hasMoreMessages: {},

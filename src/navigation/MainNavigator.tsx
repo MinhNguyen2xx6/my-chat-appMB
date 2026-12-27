@@ -11,6 +11,7 @@ import CreateGroupScreen from '../screens/friends/CreateGroupScreen';
 import FriendRequestsScreen from '../screens/friends/FriendRequestsScreen';
 import MainShellScreen from '../screens/main/MainShellScreen';
 import AccountSecurityScreen from '../screens/profile/AccountSecurityScreen';
+import BackupRestoreScreen from '../screens/profile/BackupRestoreScreen';
 import BlockedUsersScreen from '../screens/profile/BlockedUsersScreen';
 import EditProfileScreen from '../screens/profile/EditProfileScreen';
 import { useCallStore } from '../store/useCallStore';
@@ -43,6 +44,7 @@ export default function MainNavigator() {
           component={AccountSecurityScreen}
         />
         <Stack.Screen name="BlockedUsers" component={BlockedUsersScreen} />
+        <Stack.Screen name="BackupRestore" component={BackupRestoreScreen} />
       </Stack.Navigator>
 
       {/* Global 1-1 Audio/Video Call Overlay */}

@@ -194,6 +194,29 @@ export interface CallHistoryItem {
   };
 }
 
+export interface BackupDriveFile {
+  id: string;
+  name: string;
+  sizeBytes?: number;
+  createdTime?: string;
+  modifiedTime?: string;
+}
+
+export interface BackupJob {
+  id: string;
+  type: 'backup' | 'restore';
+  provider: 'google_drive' | 'local';
+  status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+  progress: number; // 0..100
+  stage?: string;
+  message?: string;
+  error?: string;
+  fileName?: string;
+  sizeBytes?: number;
+  createdAt?: string;
+  completedAt?: string;
+}
+
 export type MainStackParamList = {
   MainShell: undefined;
   ChatDetail: { conversationId: string };
@@ -207,4 +230,5 @@ export type MainStackParamList = {
   EditProfile: undefined;
   AccountSecurity: undefined;
   BlockedUsers: undefined;
+  BackupRestore: undefined;
 };

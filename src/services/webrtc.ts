@@ -25,6 +25,10 @@ class WebRtcService {
   private pendingCandidates: any[] = [];
   private hasRemoteDescription = false;
 
+  hasPeerConnection(): boolean {
+    return this.pc !== null;
+  }
+
   async startLocalMedia(mediaType: 'audio' | 'video'): Promise<MediaStream> {
     if (this.localStream) {
       return this.localStream;

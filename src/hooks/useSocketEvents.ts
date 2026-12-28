@@ -9,6 +9,10 @@ import {
   disconnectSocket,
   refreshSocketAuth,
 } from '../services/socket';
+import {
+  registerCallKeepListeners,
+  setupCallKeep,
+} from '../services/callKeep';
 import { initFcm } from '../services/fcm';
 import { useAuthStore } from '../store/useAuthStore';
 import { useBackupStore } from '../store/useBackupStore';
@@ -303,6 +307,10 @@ export const useSocketEvents = () => {
     socket.on('call:peer_disconnected', onCallPeerDisconnected);
     socket.on('call:peer_reconnected', onCallPeerReconnected);
     socket.on('call:ended', onCallEnded);
+    socket.on('call:rejected', onCallEnded);
+    socket.on('call:cancelled', onCallEnded);
+    socket.on('call:missed', onCallEnded);
+    socket.on('call:timeout', onCallEnded);
     socket.on('call:answered_elsewhere', onCallEnded);
     socket.on('backup:progress', onBackupProgress);
     socket.on('backup:completed', onBackupCompleted);
@@ -337,6 +345,10 @@ export const useSocketEvents = () => {
       socket.off('call:peer_disconnected', onCallPeerDisconnected);
       socket.off('call:peer_reconnected', onCallPeerReconnected);
       socket.off('call:ended', onCallEnded);
+      socket.off('call:rejected', onCallEnded);
+      socket.off('call:cancelled', onCallEnded);
+      socket.off('call:missed', onCallEnded);
+      socket.off('call:timeout', onCallEnded);
       socket.off('call:answered_elsewhere', onCallEnded);
       socket.off('backup:progress', onBackupProgress);
       socket.off('backup:completed', onBackupCompleted);
@@ -345,15 +357,51 @@ export const useSocketEvents = () => {
     };
   }, [userId, isSessionReady, handleIncomingMessage, handlePresenceUpdate]);
 
-  // 1b. Đăng ký FCM token & lắng nghe push đánh thức cuộc gọi đến
+  // 1b. Đăng ký FCM token, CallKeep & lắng nghe push đánh thức cuộc gọi đến
   useEffect(() => {
     if (!userId || !isSessionReady) {
       return;
     }
-    const cleanupFcm = initFcm(() => {
-      useCallStore.getState().checkPendingCall();
+
+    setupCallKeep().catch(() => {});
+    const cleanupCallKeep = registerCallKeepListeners({
+      onAnswer: () => {
+        const callState = useCallStore.getState();
+        if (callState.status === 'ringing') {
+          callState.acceptCall();
+        } else if (callState.status === 'idle') {
+          callState.checkPendingCall().then(() => {
+            if (useCallStore.getState().status === 'ringing') {
+              useCallStore.getState().acceptCall();
+            }
+          });
+        }
+      },
+      onEnd: () => {
+        const callState = useCallStore.getState();
+        if (callState.status !== 'idle') {
+          callState.endCall();
+        }
+      },
     });
-    return cleanupFcm;
+
+    const cleanupFcm = initFcm(
+      (data) => {
+        const callState = useCallStore.getState();
+        if (data?.callId && callState.status === 'idle') {
+          callState.receiveIncomingCall(data);
+        }
+        callState.checkPendingCall();
+      },
+      (data) => {
+        useCallStore.getState().handleCallEnded(data);
+      },
+    );
+
+    return () => {
+      cleanupCallKeep();
+      cleanupFcm();
+    };
   }, [userId, isSessionReady]);
 
   // 2. Xử lý vòng đời ứng dụng: ghi cache ngay khi ẩn app, đồng bộ lại khi quay lại foreground

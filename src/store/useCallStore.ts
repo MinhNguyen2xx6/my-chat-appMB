@@ -94,12 +94,9 @@ const INITIAL_CALL_STATE = {
 let lastIceRestartAt = 0;
 
 const loadInCallManager = (): any => {
-  try {
-    const mod = require('react-native-incall-manager');
-    return mod?.default || mod;
-  } catch {
-    return null;
-  }
+  // Chưa cài react-native-incall-manager trong package.json.
+  // Không dùng require('<gói chưa cài>') vì Metro 0.81 làm lệch _dependencyMap khi bundle release.
+  return null;
 };
 
 const startAudioSession = (mediaType: 'audio' | 'video') => {

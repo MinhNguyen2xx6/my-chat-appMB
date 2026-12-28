@@ -18,8 +18,8 @@ import {
 } from '../utils/storage';
 import {
   clearAllCache,
-  enableCacheEncryption,
   getCachedUser,
+  initEncryptedCache,
   saveCachedUser,
 } from '../utils/cache';
 
@@ -61,11 +61,10 @@ interface AuthState {
 }
 
 let syncSessionPromise: Promise<boolean> | null = null;
-const initialCachedUser = getCachedUser();
 
 export const useAuthStore = create<AuthState>((set, get) => ({
-  user: initialCachedUser,
-  loading: !initialCachedUser,
+  user: null,
+  loading: true,
   isSessionReady: false,
   isSyncing: false,
   isOffline: false,
@@ -111,21 +110,18 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     return syncSessionPromise;
   },
 
-  // Gọi 1 lần khi mở app: ưu tiên mở tức thì từ cache cục bộ rồi đồng bộ nền
+  // Gọi 1 lần khi mở app: đọc khóa mã hóa & refresh token từ Keychain trước khi mở MMKV
   init: async () => {
     try {
+      const [cacheKey, rt] = await Promise.all([
+        getOrCreateCacheEncryptionKey(),
+        getRefreshToken(),
+      ]);
+
+      // Mở MMKV 1 lần duy nhất với encryptionKey ngay từ đầu để không mất cache sau cold start
+      initEncryptedCache(cacheKey);
+
       const cachedUser = getCachedUser();
-      if (cachedUser) {
-        // Hydrate ngay lập tức trước khi đọc Keychain (async) để không chặn render
-        useChatStore.getState().hydrateFromCache(cachedUser._id);
-      }
-
-      // Kích hoạt mã hóa MMKV at-rest bằng khóa từ Keychain ở nền
-      getOrCreateCacheEncryptionKey()
-        .then(enableCacheEncryption)
-        .catch(() => {});
-
-      const rt = await getRefreshToken();
 
       if (!rt) {
         if (cachedUser) {
@@ -142,6 +138,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       }
 
       if (cachedUser) {
+        useChatStore.getState().hydrateFromCache(cachedUser._id);
         set({
           user: cachedUser,
           loading: false,
@@ -164,6 +161,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   signIn: async (username, password) => {
     await authApi.signIn(username, password);
+    const cacheKey = await getOrCreateCacheEncryptionKey();
+    initEncryptedCache(cacheKey);
     const me = await api.get('/users/me');
     const user: User = me.data.user;
     saveCachedUser(user);

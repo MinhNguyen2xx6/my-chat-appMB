@@ -8,7 +8,6 @@ import { resolveMediaUrl } from '../utils/url';
 import {
   cancelPendingChatCache,
   getCachedChatData,
-  getCachedUser,
   schedulePersistChatCache,
 } from '../utils/cache';
 import {
@@ -666,32 +665,28 @@ const mapBackendSuggestion = (s: any): FriendSuggestion => {
 
 let syncAllPromise: Promise<boolean> | null = null;
 const typingTimers = new Map<string, ReturnType<typeof setTimeout>>();
-const initialCachedUser = getCachedUser();
-const initialChatCache = initialCachedUser
-  ? getCachedChatData(initialCachedUser._id)
-  : null;
 
 export const useChatStore = create<ChatStoreState>((set, get) => ({
-  conversations: initialChatCache?.conversations ?? [],
-  messagesByConversation: initialChatCache?.messagesByConversation ?? {},
-  friends: initialChatCache?.friends ?? [],
-  friendRequests: initialChatCache?.friendRequests ?? [],
+  conversations: [],
+  messagesByConversation: {},
+  friends: [],
+  friendRequests: [],
   sentFriendRequests: [],
   friendSuggestions: [],
   officialAccounts: INITIAL_OAS,
   timelinePosts: createInitialTimelinePosts(),
   sentFriendPhones: [],
   activeConversationId: null,
-  hydratedUserId: initialCachedUser?._id ?? null,
+  hydratedUserId: null,
   syncStatus: 'idle',
-  lastSyncedAt: initialChatCache?.updatedAt || null,
+  lastSyncedAt: null,
   loadingConversations: false,
   loadingFriends: false,
   loadingSuggestions: false,
   loadingMessages: {},
   loadingMoreMessages: {},
-  hasMoreMessages: initialChatCache?.hasMoreMessages ?? {},
-  nextCursorByConversation: initialChatCache?.nextCursorByConversation ?? {},
+  hasMoreMessages: {},
+  nextCursorByConversation: {},
   typingByConversation: {},
 
   setActiveConversationId: (id) => set({ activeConversationId: id }),

@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Alert,
   Image,
   Keyboard,
   ScrollView,
@@ -212,13 +211,6 @@ export default function ChatInput({
     } else {
       stopTypingNow();
     }
-  };
-
-  const showComingSoon = (featureName: string) => {
-    Alert.alert(
-      'Đang phát triển',
-      `Tính năng "${featureName}" hiện đang được phát triển và sẽ sớm ra mắt.`,
-    );
   };
 
   const toggleDrawer = (target: 'emoji' | 'attach') => {

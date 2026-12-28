@@ -403,6 +403,14 @@ export default function ChatDetailScreen() {
     });
   };
 
+  const typingLabel = useMemo(() => {
+    if (typingUsers.length === 0) return '';
+    if (!conversation?.isGroup) return 'Đang nhập...';
+    const first = typingUsers[0].displayName || 'Ai đó';
+    if (typingUsers.length === 1) return `${first} đang nhập...`;
+    return `${first} và ${typingUsers.length - 1} người khác đang nhập...`;
+  }, [typingUsers, conversation?.isGroup]);
+
   if (!conversation) {
     if (loadingConv) {
       return (
@@ -425,14 +433,6 @@ export default function ChatDetailScreen() {
       </View>
     );
   }
-
-  const typingLabel = useMemo(() => {
-    if (typingUsers.length === 0) return '';
-    if (!conversation.isGroup) return 'Đang nhập...';
-    const first = typingUsers[0].displayName || 'Ai đó';
-    if (typingUsers.length === 1) return `${first} đang nhập...`;
-    return `${first} và ${typingUsers.length - 1} người khác đang nhập...`;
-  }, [typingUsers, conversation.isGroup]);
 
   const subtitle = typingLabel
     ? typingLabel

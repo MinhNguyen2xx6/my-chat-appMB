@@ -68,26 +68,39 @@ const createFallbackStorage = (): SimpleStorage => {
 };
 
 let mmkvInstance: SimpleStorage | null = null;
+let cacheEncrypted = false;
+let activeEncryptionKey: string | null = null;
+
+const createMMKVWrapper = (encryptionKey?: string): SimpleStorage => {
+  const instance = new MMKV(
+    encryptionKey
+      ? { id: 'mychat-cache', encryptionKey }
+      : { id: 'mychat-cache' },
+  );
+  return {
+    getString: (key) => instance.getString(key),
+    set: (key, value) => instance.set(key, value),
+    remove: (key) => {
+      instance.delete(key);
+    },
+    clearAll: () => {
+      instance.clearAll();
+    },
+    recrypt: (key) => {
+      instance.recrypt(key);
+    },
+  };
+};
 
 const getStorage = (): SimpleStorage => {
   if (mmkvInstance) {
     return mmkvInstance;
   }
   try {
-    const instance = new MMKV({ id: 'mychat-cache' });
-    mmkvInstance = {
-      getString: (key) => instance.getString(key),
-      set: (key, value) => instance.set(key, value),
-      remove: (key) => {
-        instance.delete(key);
-      },
-      clearAll: () => {
-        instance.clearAll();
-      },
-      recrypt: (key) => {
-        instance.recrypt(key);
-      },
-    };
+    mmkvInstance = createMMKVWrapper(activeEncryptionKey ?? undefined);
+    if (activeEncryptionKey) {
+      cacheEncrypted = true;
+    }
   } catch (err) {
     if (__DEV__) {
       console.warn('[Cache] Không thể khởi tạo MMKV, dùng fallback RAM:', err);
@@ -385,18 +398,44 @@ export const clearCachedChatData = (userId?: string): void => {
   }
 };
 
-let cacheEncrypted = false;
-
-export const enableCacheEncryption = (key: string | null): void => {
-  if (!key || cacheEncrypted) {
+/**
+ * Khởi tạo MMKV với encryptionKey ngay từ đầu (trước mọi thao tác đọc/ghi cache)
+ * để tránh mở file đã mã hóa mà thiếu key ở lần khởi động lạnh (cold start) tiếp theo.
+ */
+export const initEncryptedCache = (key: string | null): void => {
+  if (!key) {
     return;
   }
+  if (cacheEncrypted && activeEncryptionKey === key && mmkvInstance) {
+    return;
+  }
+  activeEncryptionKey = key;
   try {
-    getStorage().recrypt?.(key);
+    if (!mmkvInstance) {
+      mmkvInstance = createMMKVWrapper(key);
+      cacheEncrypted = true;
+      return;
+    }
+    // Trường hợp hiếm gặp khi instance đã được mở trước (ví dụ môi trường test)
+    mmkvInstance.recrypt?.(key);
     cacheEncrypted = true;
   } catch {
     // Bỏ qua nếu môi trường test dùng fallback RAM
   }
+};
+
+export const enableCacheEncryption = (key: string | null): void => {
+  initEncryptedCache(key);
+};
+
+export const resetCacheInstanceForTest = (): void => {
+  cancelPendingChatCache();
+  mmkvInstance = null;
+  cacheEncrypted = false;
+  activeEncryptionKey = null;
+  lastWrittenUserId = null;
+  lastWrittenMsgRefs = {};
+  lastWrittenConvIds = new Set();
 };
 
 export const clearAllCache = (): void => {

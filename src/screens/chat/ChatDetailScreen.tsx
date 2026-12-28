@@ -14,7 +14,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { FlashList, type FlashListRef } from '@shopify/flash-list';
+import { FlashList } from '@shopify/flash-list';
 import { RouteProp, useNavigation, useRoute } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -84,7 +84,7 @@ export default function ChatDetailScreen() {
   const myUserId = useAuthStore((s) => s.user?._id);
   const isSessionReady = useAuthStore((s) => s.isSessionReady);
 
-  const listRef = useRef<FlashListRef<Message>>(null);
+  const listRef = useRef<FlashList<Message>>(null);
   const isNearBottomRef = useRef(true);
   const hasInitialScrolledRef = useRef(false);
   const prevLastMsgIdRef = useRef<string | null>(null);
@@ -669,6 +669,7 @@ export default function ChatDetailScreen() {
           ref={listRef}
           data={messages}
           keyExtractor={(item) => item.id}
+          estimatedItemSize={72}
           contentContainerStyle={styles.listContent}
           onScroll={handleScroll}
           scrollEventThrottle={100}

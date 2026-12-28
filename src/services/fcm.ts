@@ -13,13 +13,9 @@ type MessagingModule = () => {
 };
 
 const loadMessaging = (): MessagingModule | null => {
-  try {
-    // Nạp động để không làm lỗi build/runtime nếu máy chưa cài @react-native-firebase/messaging
-    const mod = require('@react-native-firebase/messaging');
-    return (mod?.default || mod) as MessagingModule;
-  } catch {
-    return null;
-  }
+  // Chưa cài @react-native-firebase/messaging trong package.json.
+  // Không dùng require('<gói chưa cài>') vì Metro 0.81 làm lệch _dependencyMap khi bundle release.
+  return null;
 };
 
 export const isFcmAvailable = (): boolean => loadMessaging() !== null;

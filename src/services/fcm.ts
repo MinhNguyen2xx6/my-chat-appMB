@@ -13,9 +13,13 @@ type MessagingModule = () => {
 };
 
 const loadMessaging = (): MessagingModule | null => {
-  // Chưa cài @react-native-firebase/messaging trong package.json.
-  // Không dùng require('<gói chưa cài>') vì Metro 0.81 làm lệch _dependencyMap khi bundle release.
-  return null;
+  try {
+    // Nạp động để không làm lỗi build/runtime nếu máy chưa cài @react-native-firebase/messaging
+    const mod = require('@react-native-firebase/messaging');
+    return (mod?.default || mod) as MessagingModule;
+  } catch {
+    return null;
+  }
 };
 
 export const isFcmAvailable = (): boolean => loadMessaging() !== null;
@@ -40,9 +44,19 @@ const requestNotificationPermission = async (
   }
 };
 
+const isCallEndedPush = (remoteMessage: any): boolean => {
+  const type = String(remoteMessage?.data?.type || '');
+  return (
+    type === 'call_ended' ||
+    type === 'call_cancelled' ||
+    type === 'call_missed' ||
+    type === 'call_rejected'
+  );
+};
+
 const isCallPush = (remoteMessage: any): boolean => {
   const data = remoteMessage?.data;
-  if (!data) return false;
+  if (!data || isCallEndedPush(remoteMessage)) return false;
   return (
     data.type === 'incoming_call' ||
     data.type === 'call' ||
@@ -57,7 +71,8 @@ const isCallPush = (remoteMessage: any): boolean => {
  * - Lắng nghe refresh token & thông báo cuộc gọi đến
  */
 export const initFcm = (
-  onIncomingCallPush?: () => void,
+  onIncomingCallPush?: (data?: Record<string, any>) => void,
+  onCallEndedPush?: (data?: Record<string, any>) => void,
 ): (() => void) => {
   const messaging = loadMessaging();
   if (!messaging) {
@@ -96,22 +111,26 @@ export const initFcm = (
       });
 
       unsubOnMessage = messaging().onMessage((remoteMessage: any) => {
-        if (isCallPush(remoteMessage)) {
-          onIncomingCallPush?.();
+        if (isCallEndedPush(remoteMessage)) {
+          onCallEndedPush?.(remoteMessage?.data);
+        } else if (isCallPush(remoteMessage)) {
+          onIncomingCallPush?.(remoteMessage?.data);
         }
       });
 
       unsubOnOpened = messaging().onNotificationOpenedApp(
         (remoteMessage: any) => {
-          if (isCallPush(remoteMessage)) {
-            onIncomingCallPush?.();
+          if (isCallEndedPush(remoteMessage)) {
+            onCallEndedPush?.(remoteMessage?.data);
+          } else if (isCallPush(remoteMessage)) {
+            onIncomingCallPush?.(remoteMessage?.data);
           }
         },
       );
 
       const initialMsg = await messaging().getInitialNotification();
       if (initialMsg && isCallPush(initialMsg) && !cancelled) {
-        onIncomingCallPush?.();
+        onIncomingCallPush?.(initialMsg?.data);
       }
     } catch (err) {
       if (__DEV__) {

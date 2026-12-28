@@ -62,9 +62,13 @@ const FALLBACK_STICKERS: StickerChoice[] = [
 type DrawerMode = 'none' | 'emoji' | 'attach';
 
 const loadAudioRecorder = (): any => {
-  // Chưa cài react-native-audio-recorder-player trong package.json.
-  // Không dùng require('<gói chưa cài>') vì Metro 0.81 làm lệch _dependencyMap khi bundle release.
-  return null;
+  try {
+    const mod = require('react-native-audio-recorder-player');
+    const Cls = mod?.default || mod;
+    return typeof Cls === 'function' ? new Cls() : Cls;
+  } catch {
+    return null;
+  }
 };
 
 export default function ChatInput({

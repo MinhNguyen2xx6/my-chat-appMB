@@ -2,6 +2,7 @@ import { Alert } from 'react-native';
 import { create } from 'zustand';
 import { MediaStream } from 'react-native-webrtc';
 import * as callsApi from '../services/api/calls';
+import { endAllCallKeepCalls } from '../services/callKeep';
 import { getSocket } from '../services/socket';
 import { webrtcService } from '../services/webrtc';
 import { requestCallPermissions } from '../utils/permissions';
@@ -92,11 +93,42 @@ const INITIAL_CALL_STATE = {
 };
 
 let lastIceRestartAt = 0;
+let initiateTimeoutId: ReturnType<typeof setTimeout> | null = null;
+
+const clearInitiateTimeout = () => {
+  if (initiateTimeoutId) {
+    clearTimeout(initiateTimeoutId);
+    initiateTimeoutId = null;
+  }
+};
 
 const loadInCallManager = (): any => {
-  // Chưa cài react-native-incall-manager trong package.json.
-  // Không dùng require('<gói chưa cài>') vì Metro 0.81 làm lệch _dependencyMap khi bundle release.
-  return null;
+  try {
+    const mod = require('react-native-incall-manager');
+    return mod?.default || mod;
+  } catch {
+    return null;
+  }
+};
+
+const startRingtone = () => {
+  const icm = loadInCallManager();
+  if (!icm?.startRingtone) return;
+  try {
+    icm.startRingtone('_DEFAULT_');
+  } catch {
+    // ignore
+  }
+};
+
+const stopRingtone = () => {
+  const icm = loadInCallManager();
+  if (!icm?.stopRingtone) return;
+  try {
+    icm.stopRingtone();
+  } catch {
+    // ignore
+  }
 };
 
 const startAudioSession = (mediaType: 'audio' | 'video') => {
@@ -111,6 +143,7 @@ const startAudioSession = (mediaType: 'audio' | 'video') => {
 };
 
 const stopAudioSession = () => {
+  stopRingtone();
   const icm = loadInCallManager();
   if (!icm) return;
   try {
@@ -118,6 +151,36 @@ const stopAudioSession = () => {
   } catch {
     // ignore
   }
+};
+
+const resolveIceServers = async (existing: any[]): Promise<any[]> => {
+  if (Array.isArray(existing) && existing.length > 0) {
+    return existing;
+  }
+  try {
+    const { data } = await callsApi.getIceServers();
+    if (Array.isArray(data?.iceServers) && data.iceServers.length > 0) {
+      useCallStore.setState({ iceServers: data.iceServers });
+      return data.iceServers;
+    }
+  } catch {
+    // Dùng STUN mặc định trong webrtcService
+  }
+  return [];
+};
+
+const scheduleCallHistorySync = (conversationId: string | null) => {
+  if (!conversationId) return;
+  setTimeout(() => {
+    try {
+      const { useChatStore } = require('./useChatStore');
+      const chatState = useChatStore.getState();
+      chatState.syncMessagesDelta?.(conversationId);
+      chatState.fetchConversations?.();
+    } catch {
+      // ignore
+    }
+  }, 800);
 };
 
 const triggerIceRestartWithFreshTurn = async (cid: string) => {
@@ -186,17 +249,48 @@ export const useCallStore = create<CallStoreState>((set, get) => ({
         iceState: 'new',
       });
 
+      clearInitiateTimeout();
+      let ackHandled = false;
+      initiateTimeoutId = setTimeout(() => {
+        if (ackHandled) return;
+        ackHandled = true;
+        if (get().status === 'calling' && !get().callId) {
+          get().resetCall();
+          Alert.alert(
+            'Không thể kết nối cuộc gọi',
+            'Máy chủ không phản hồi yêu cầu gọi. Vui lòng thử lại.',
+          );
+        }
+      }, 15000);
+
       socket.emit(
         'call:initiate',
         { conversationId, mediaType },
         (ack: any) => {
+          clearInitiateTimeout();
+          if (ackHandled) {
+            if (ack?.ok && ack?.callId) {
+              getSocket()?.emit('call:cancel', { callId: String(ack.callId) });
+            }
+            return;
+          }
+          ackHandled = true;
+
           if (!ack?.ok) {
-            webrtcService.cleanup();
-            set({ ...INITIAL_CALL_STATE });
+            get().resetCall();
             Alert.alert(
               'Không thể gọi',
               ack?.message || 'Người nhận hiện không thể bắt máy.',
             );
+            return;
+          }
+
+          // Nếu người dùng đã bấm tắt máy trước khi ack về -> gửi cancel ngay
+          if (get().status !== 'calling') {
+            if (ack.callId) {
+              getSocket()?.emit('call:cancel', { callId: String(ack.callId) });
+              scheduleCallHistorySync(conversationId);
+            }
             return;
           }
 
@@ -211,40 +305,46 @@ export const useCallStore = create<CallStoreState>((set, get) => ({
       if (__DEV__) {
         console.warn('[call] Lỗi startCall:', err);
       }
-      webrtcService.cleanup();
-      set({ ...INITIAL_CALL_STATE });
+      get().resetCall();
       Alert.alert('Lỗi thiết bị', 'Không thể khởi động Micro/Camera.');
     }
   },
 
   receiveIncomingCall: (payload) => {
-    if (!payload?.callId) return;
+    const incomingId = payload?.callId || payload?._id;
+    if (!incomingId) return;
     if (get().status !== 'idle') {
       return;
     }
 
-    const caller = payload.caller || {};
+    const caller = payload.caller || payload.callerInfo || {};
+    const mediaType = payload.mediaType === 'video' ? 'video' : 'audio';
+    startRingtone();
     set({
       status: 'ringing',
-      callId: String(payload.callId),
-      conversationId: String(payload.conversationId || ''),
-      mediaType: payload.mediaType === 'video' ? 'video' : 'audio',
+      callId: String(incomingId),
+      conversationId: String(payload.conversationId || payload.conversation || ''),
+      mediaType,
       direction: 'incoming',
       peer: {
-        id: String(caller._id || ''),
-        name: caller.displayName || caller.username || 'Người dùng MyChat',
-        avatarUrl: resolveMediaUrl(caller.avatarUrl),
+        id: String(caller._id || caller.id || payload.callerId || ''),
+        name:
+          caller.displayName ||
+          caller.username ||
+          payload.callerName ||
+          'Người dùng MyChat',
+        avatarUrl: resolveMediaUrl(caller.avatarUrl || payload.callerAvatar),
       },
       iceServers: payload.iceServers || [],
       localStream: null,
       remoteStream: null,
       micEnabled: true,
-      camEnabled: payload.mediaType === 'video',
+      camEnabled: mediaType === 'video',
       peerMicEnabled: true,
-      peerCamEnabled: payload.mediaType === 'video',
+      peerCamEnabled: mediaType === 'video',
       connectedAt: null,
       statusMessage:
-        payload.mediaType === 'video'
+        mediaType === 'video'
           ? 'Cuộc gọi video đến...'
           : 'Cuộc gọi thoại đến...',
       iceState: 'new',
@@ -259,6 +359,7 @@ export const useCallStore = create<CallStoreState>((set, get) => ({
       return;
     }
 
+    stopRingtone();
     const granted = await requestCallPermissions(mediaType);
     if (!granted) {
       Alert.alert(
@@ -277,7 +378,8 @@ export const useCallStore = create<CallStoreState>((set, get) => ({
         speakerOn: mediaType === 'video',
       });
 
-      await webrtcService.initPeerConnection(iceServers, mediaType, {
+      const resolvedServers = await resolveIceServers(iceServers);
+      await webrtcService.initPeerConnection(resolvedServers, mediaType, {
         onLocalStream: (stream) => set({ localStream: stream }),
         onRemoteStream: (stream) =>
           set((s) => ({
@@ -336,15 +438,16 @@ export const useCallStore = create<CallStoreState>((set, get) => ({
   },
 
   rejectCall: () => {
-    const { callId } = get();
+    const { callId, conversationId } = get();
     if (callId) {
       getSocket()?.emit('call:reject', { callId, reason: 'rejected' });
     }
     get().resetCall();
+    scheduleCallHistorySync(conversationId);
   },
 
   endCall: () => {
-    const { callId, status, direction } = get();
+    const { callId, status, direction, conversationId } = get();
     const socket = getSocket();
     if (callId && socket?.connected) {
       if (status === 'calling' && direction === 'outgoing') {
@@ -356,6 +459,7 @@ export const useCallStore = create<CallStoreState>((set, get) => ({
       }
     }
     get().resetCall();
+    scheduleCallHistorySync(conversationId);
   },
 
   toggleMic: () => {
@@ -451,7 +555,8 @@ export const useCallStore = create<CallStoreState>((set, get) => ({
     try {
       set({ status: 'connecting', statusMessage: 'Đang thiết lập kết nối...' });
 
-      await webrtcService.initPeerConnection(state.iceServers, state.mediaType, {
+      const resolvedServers = await resolveIceServers(state.iceServers);
+      await webrtcService.initPeerConnection(resolvedServers, state.mediaType, {
         onLocalStream: (stream) => set({ localStream: stream }),
         onRemoteStream: (stream) =>
           set((s) => ({
@@ -503,8 +608,41 @@ export const useCallStore = create<CallStoreState>((set, get) => ({
   },
 
   handleCallOffer: async ({ callId, sdp }) => {
-    if (get().callId !== String(callId)) return;
+    const state = get();
+    if (state.callId !== String(callId)) return;
     try {
+      // Tránh race condition khi call:offer tới trước lúc PeerConnection hoàn tất khởi tạo
+      if (!webrtcService.hasPeerConnection()) {
+        const resolvedServers = await resolveIceServers(state.iceServers);
+        await webrtcService.initPeerConnection(resolvedServers, state.mediaType, {
+          onLocalStream: (stream) => set({ localStream: stream }),
+          onRemoteStream: (stream) =>
+            set((s) => ({
+              remoteStream: stream,
+              status: 'connected',
+              connectedAt: s.connectedAt ?? Date.now(),
+              statusMessage: '',
+              mediaType:
+                stream.getVideoTracks().length > 0 ? 'video' : s.mediaType,
+            })),
+          onIceCandidate: (candidate) => {
+            const cid = get().callId;
+            if (cid) {
+              getSocket()?.emit('call:ice-candidate', { callId: cid, candidate });
+            }
+          },
+          onConnectionStateChange: (connState) => {
+            set({ iceState: connState });
+            if (connState === 'connected' || connState === 'completed') {
+              set((s) => ({
+                status: 'connected',
+                connectedAt: s.connectedAt ?? Date.now(),
+                statusMessage: '',
+              }));
+            }
+          },
+        });
+      }
       const answer = await webrtcService.handleOffer(sdp);
       getSocket()?.emit('call:answer', { callId, sdp: answer });
     } catch (err) {
@@ -594,14 +732,17 @@ export const useCallStore = create<CallStoreState>((set, get) => ({
   },
 
   handleCallEnded: (payload) => {
-    const currentId = get().callId;
+    const { callId: currentId, conversationId } = get();
     if (payload?.callId && currentId && String(payload.callId) !== currentId) {
       return;
     }
     get().resetCall();
+    scheduleCallHistorySync(conversationId);
   },
 
   resetCall: () => {
+    clearInitiateTimeout();
+    endAllCallKeepCalls();
     stopAudioSession();
     webrtcService.cleanup();
     set({ ...INITIAL_CALL_STATE });

@@ -57,3 +57,36 @@ jest.mock('react-native-vision-camera', () => ({
   useCameraDevice: jest.fn(() => null),
   useCodeScanner: jest.fn(() => ({})),
 }));
+
+jest.mock('react-native-callkeep', () => ({
+  setup: jest.fn().mockResolvedValue(true),
+  setAvailable: jest.fn(),
+  displayIncomingCall: jest.fn(),
+  endCall: jest.fn(),
+  endAllCalls: jest.fn(),
+  setCurrentCallActive: jest.fn(),
+  backToForeground: jest.fn(),
+  addEventListener: jest.fn(),
+  removeEventListener: jest.fn(),
+}));
+
+jest.mock('react-native-incall-manager', () => ({
+  start: jest.fn(),
+  stop: jest.fn(),
+  startRingtone: jest.fn(),
+  stopRingtone: jest.fn(),
+  setForceSpeakerphoneOn: jest.fn(),
+}));
+
+jest.mock('@react-native-firebase/messaging', () => {
+  const messaging = jest.fn(() => ({
+    requestPermission: jest.fn().mockResolvedValue(1),
+    getToken: jest.fn().mockResolvedValue('mock-fcm-token'),
+    onTokenRefresh: jest.fn(() => jest.fn()),
+    onMessage: jest.fn(() => jest.fn()),
+    onNotificationOpenedApp: jest.fn(() => jest.fn()),
+    getInitialNotification: jest.fn().mockResolvedValue(null),
+    setBackgroundMessageHandler: jest.fn(),
+  }));
+  return messaging;
+});

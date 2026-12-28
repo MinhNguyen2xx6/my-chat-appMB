@@ -205,6 +205,7 @@ export default function ConversationListScreen() {
       <FlashList
         data={filteredConversations}
         keyExtractor={(item) => item.id}
+        estimatedItemSize={76}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -222,9 +223,6 @@ export default function ConversationListScreen() {
             onDelete={(id) => confirmDelete(id, item.name)}
           />
         )}
-        contentContainerStyle={
-          filteredConversations.length === 0 ? styles.emptyContainer : undefined
-        }
         ListEmptyComponent={
           (loadingConversations || syncStatus === 'syncing') &&
           conversations.length === 0 &&
@@ -467,14 +465,10 @@ const styles = StyleSheet.create({
   filterTextActive: {
     color: '#FFFFFF',
   },
-  emptyContainer: {
-    flexGrow: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
   emptyBox: {
     alignItems: 'center',
     paddingHorizontal: 32,
+    paddingTop: 120,
   },
   emptyEmoji: {
     fontSize: 44,
